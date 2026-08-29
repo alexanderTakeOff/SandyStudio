@@ -21,7 +21,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { sb, runEnv } from './_env';
 import { defineTool } from './_tool';
-import { runFfmpeg, probeDurationSeconds } from '../../lib/providers/ffmpeg-stitch';
+import { runFfmpeg, probeDurationSeconds, runFfprobe } from '../../lib/providers/ffmpeg-stitch';
 import { recordCost } from '../../lib/budget';
 
 const LIPSYNC_MODEL = 'fal-ai/sync-lipsync/v3';
@@ -118,28 +118,92 @@ export default defineTool(
       const clipDuration = (await probeDurationSeconds(clip)) ?? 0;
       let video = clip;
 
-      // 1) ГУБЫ. Дорожка обязана быть не короче клипа, иначе липсинк обрежет его
-      // по звуку и хвост сценария пропадёт.
+      // 1) ГУБЫ — и ЗАЗОР, который обязан остаться немым.
+      //
+      // Липсинк обрезает клип по длине звука, поэтому дорожку раньше дотягивали
+      // тишиной до всего клипа. Цена удобства (замер 28.08): рот двигался ПО
+      // ТИШИНЕ 1,57–1,96 с на каждом клипе — «голос закончился, а рот говорит».
+      //
+      // Директор, 29.08: «не надо никогда генерить конец или начало ровно по
+      // секунде голоса — человеку надо вдохнуть, набрать воздуха, собраться с
+      // мыслями, поэтому зазор это хорошо». Зазор НУЖЕН — но он актёрский: в нём
+      // человек молчит с закрытым ртом. Поэтому липсинк получает ТОЛЬКО окно
+      // речи, а вдох и оседание берутся из ИСХОДНОГО клипа, где губ никто не
+      // трогал. Треть зазора на вдох, остальное на оседание: входить в кадр
+      // молча дольше, чем выходить, неестественно.
       const voice = arg('voice').trim() ? resolve(process.cwd(), arg('voice')) : null;
+      // Склеенный клип идёт БЕЗ звука (голова и хвост режутся из немого исходника),
+      // поэтому речь подаётся в сведение отдельным входом.
+      let externalAudio: string | null = null;
       if (voice && arg('lipsync') === 'yes') {
         const voiceDuration = (await probeDurationSeconds(voice)) ?? 0;
-        let voiceForSync = voice;
-        if (voiceDuration + 0.15 < clipDuration) {
-          voiceForSync = join(work, 'voice-padded.mp3');
-          await runFfmpeg(['-v', 'error', '-y', '-i', voice, '-af', `apad=whole_dur=${(clipDuration + 0.1).toFixed(2)}`, '-c:a', 'libmp3lame', '-q:a', '2', voiceForSync]);
-          console.log(`дорожка дотянута тишиной: ${voiceDuration.toFixed(2)} → ${clipDuration.toFixed(2)} с (иначе липсинк обрежет клип)`);
+        const gap = clipDuration - voiceDuration;
+        const canSplice = gap > 0.6 && voiceDuration > 0.5;
+        const leadIn = canSplice ? Math.min(1.5, Math.max(0.4, gap * 0.35)) : 0;
+        const ENC = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17', '-pix_fmt', 'yuv420p', '-an'];
+
+        let syncTarget = video;
+        if (canSplice) {
+          syncTarget = join(work, 'speech-window.mp4');
+          await runFfmpeg(['-v', 'error', '-y', '-ss', leadIn.toFixed(3), '-i', video,
+            '-t', voiceDuration.toFixed(3), ...ENC, syncTarget]);
+          console.log(
+            `зазор ${gap.toFixed(2)} с оставлен НЕМЫМ: вдох ${leadIn.toFixed(2)} с + ` +
+              `оседание ${(gap - leadIn).toFixed(2)} с; липсинк получает только речь`,
+          );
         }
+
         const synced = join(work, 'synced.mp4');
         await runJob(
           LIPSYNC_MODEL,
-          { video_url: await upload(video, 'clip.mp4', 'video/mp4', key), audio_url: await upload(voiceForSync, 'voice.mp3', 'audio/mpeg', key) },
+          { video_url: await upload(syncTarget, 'clip.mp4', 'video/mp4', key), audio_url: await upload(voice, 'voice.mp3', 'audio/mpeg', key) },
           key,
           /\.(mp4|webm)/,
           synced,
         );
-        video = synced;
         spent += LIPSYNC_COST;
         console.log(`губы сведены · $${LIPSYNC_COST.toFixed(2)}`);
+
+        if (canSplice) {
+          const head = join(work, 'head.mp4');
+          const tail = join(work, 'tail.mp4');
+          await runFfmpeg(['-v', 'error', '-y', '-i', video, '-t', leadIn.toFixed(3), ...ENC, head]);
+          await runFfmpeg(['-v', 'error', '-y', '-ss', (leadIn + voiceDuration).toFixed(3), '-i', video, ...ENC, tail]);
+          // Склейка ФИЛЬТРОМ, а не демуксером: липсинк возвращает клип со СВОИМИ
+          // размером и частотой кадров, а concat-демуксер требует совпадения до
+          // пикселя и молча падает кодом 69, когда они разошлись. Приводим все три
+          // куска к параметрам ИСХОДНОГО клипа — он и есть эталон кадра.
+          const probe = (await runFfprobe([
+            '-v', 'error', '-select_streams', 'v:0',
+            '-show_entries', 'stream=width,height,r_frame_rate',
+            '-of', 'default=nw=1', clip,
+          ])) ?? '';
+          const w = /width=(d+)/.exec(probe)?.[1] ?? '720';
+          const h = /height=(d+)/.exec(probe)?.[1] ?? '1280';
+          const fps = /r_frame_rate=([d/]+)/.exec(probe)?.[1] ?? '24';
+          const norm = (i: number) =>
+            `[${i}:v]scale=${w}:${h},setsar=1,fps=${fps},format=yuv420p[v${i}]`;
+          const spliced = join(work, 'spliced.mp4');
+          await runFfmpeg([
+            '-v', 'error', '-y', '-i', head, '-i', synced, '-i', tail,
+            '-filter_complex',
+            `${norm(0)};${norm(1)};${norm(2)};[v0][v1][v2]concat=n=3:v=1:a=0[v]`,
+            '-map', '[v]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17',
+            '-pix_fmt', 'yuv420p', '-an', spliced,
+          ]);
+          video = spliced;
+
+          // Дорожка для СВЕДЕНИЯ ложится со смещением вдоха — иначе звук разъедется
+          // с губами ровно на длину зазора, который мы только что спасли.
+          const shifted = join(work, 'voice-shifted.mp3');
+          const ms = Math.round(leadIn * 1000);
+          await runFfmpeg(['-v', 'error', '-y', '-i', voice, '-af',
+            `adelay=${ms}|${ms},apad=whole_dur=${clipDuration.toFixed(2)}`,
+            '-c:a', 'libmp3lame', '-q:a', '2', shifted]);
+          externalAudio = shifted;
+        } else {
+          video = synced;
+        }
       }
 
       // 2) АТМОСФЕРА. Вход — техзадание: показываем ТОЛЬКО то, что должно
@@ -172,10 +236,14 @@ export default defineTool(
       // 3) СВЕДЕНИЕ. Без loudnorm/48k/стерео файл «есть, но на телефоне молчит».
       const level = Number(arg('ambience-level'));
       const args: string[] = ['-v', 'error', '-y', '-i', video];
+      if (externalAudio) args.push('-i', externalAudio);
       if (ambience) args.push('-i', ambience);
+      // Речь — вход 0 (звук внутри клипа) или вход 1 (склеенный клип нем).
+      const vLabel = externalAudio ? '1:a' : '0:a';
+      const aLabel = externalAudio ? '2:a' : '1:a';
       const filter = ambience
-        ? `[0:a]aresample=48000[a0];[1:a]aresample=48000,highpass=f=90,volume=${level}[a1];[a0][a1]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-16:TP=-1.5:LRA=11,aformat=channel_layouts=stereo[a]`
-        : `[0:a]aresample=48000,loudnorm=I=-16:TP=-1.5:LRA=11,aformat=channel_layouts=stereo[a]`;
+        ? `[${vLabel}]aresample=48000[a0];[${aLabel}]aresample=48000,highpass=f=90,volume=${level}[a1];[a0][a1]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-16:TP=-1.5:LRA=11,aformat=channel_layouts=stereo[a]`
+        : `[${vLabel}]aresample=48000,loudnorm=I=-16:TP=-1.5:LRA=11,aformat=channel_layouts=stereo[a]`;
       args.push('-filter_complex', filter, '-map', '0:v', '-map', '[a]',
         '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-pix_fmt', 'yuv420p',
         '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2', '-shortest', '-movflags', '+faststart', outPath);
