@@ -129,8 +129,47 @@ function getSeedanceModelSlug(quality: FalSeedanceQualityTier): string {
   const trimmed = env?.trim();
   if (trimmed && trimmed.length > 0) return trimmed;
   return quality === 'standard'
-    ? 'bytedance/seedance-2.0/image-to-video'
-    : 'bytedance/seedance-2.0/fast/image-to-video';
+    ? 'bytedance/seedance-2.5/image-to-video'
+    : 'bytedance/seedance-2.5/fast/image-to-video';
+}
+
+/**
+ * The duration ceiling belongs to the MODEL, not to this file. 2.0 tops out at
+ * 15s, 2.5 at 30s (fal enum: auto, 4..30). Reading it off the resolved slug means
+ * an env override back to an older model cannot send a duration that model would
+ * reject.
+ */
+export function seedanceMaxDurationSeconds(modelSlug: string): number {
+  return /seedance-2[.]5/.test(modelSlug) ? 30 : 15;
+}
+
+/**
+ * A clip is ordered at an EXACT length, never at "no more than" (Director,
+ * 2026-08-29). Clamping looks harmless and is not: a 30s order silently rendered
+ * as 15s comes back as a clip nobody ordered, the sound written for it no longer
+ * fits, and the log says nothing at all. So an out-of-range duration is a REFUSAL,
+ * loud and named — the caller must lower the order or switch the model on purpose.
+ *
+ * Whole seconds are the model’s own enum, not our rounding: 6.6 is not a length
+ * Seedance can render, so it is rejected rather than quietly turned into 7.
+ */
+export function resolveSeedanceDuration(requested: number, modelSlug: string): number {
+  const max = seedanceMaxDurationSeconds(modelSlug);
+  if (!Number.isFinite(requested)) {
+    throw new FalSeedanceError(`duration must be a number, got ${String(requested)}`);
+  }
+  if (!Number.isInteger(requested)) {
+    throw new FalSeedanceError(
+      `duration must be a whole number of seconds (${modelSlug} accepts 4..${max}); got ${requested}`,
+    );
+  }
+  if (requested < 4 || requested > max) {
+    throw new FalSeedanceError(
+      `duration ${requested}s is outside what ${modelSlug} renders (4..${max}s). ` +
+        'Order a length the model can actually produce — a clip is never silently shortened.',
+    );
+  }
+  return requested;
 }
 
 const COST_USD_PER_SECOND: Record<FalSeedanceQualityTier, number> = {
@@ -250,8 +289,9 @@ export async function generateVideoFalSeedance(
   const quality = input.quality ?? 'fast';
   const modelSlug = getSeedanceModelSlug(quality);
   const aspectRatio = input.aspectRatio ?? '16:9';
-  // Seedance 2.0 accepts duration as string enum "4".."15" or "auto".
-  const durationSeconds = Math.max(4, Math.min(15, Math.round(input.durationSeconds ?? 5)));
+  // Duration goes as a string enum ("4".."15" for 2.0, "4".."30" for 2.5). We send
+  // the EXACT length ordered; anything the model cannot render is refused above.
+  const durationSeconds = resolveSeedanceDuration(input.durationSeconds ?? 5, modelSlug);
 
   // Inline data URL composition. Seedance docs explicitly allow data: URLs up
   // to 30 MB; the EREF assets we feed are typically ~1.5 MB PNG, well under.
