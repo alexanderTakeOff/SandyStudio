@@ -158,6 +158,7 @@ export function readEpisodeImageConfig(episode: unknown): EpisodeImageConfig | n
 function coerceVideoProviderId(raw: string | null | undefined): VideoProviderId | null {
   if (raw === 'veo-3' || raw === 'veo-3-img2vid') return 'veo-3-img2vid';
   if (raw === 'seedance-fal' || raw === 'seedance-fal-img2vid') return 'seedance-fal-img2vid';
+  if (raw === 'seedance-25' || raw === 'seedance-25-fal-img2vid') return 'seedance-25-fal-img2vid';
   return null;
 }
 
@@ -2060,10 +2061,7 @@ export async function runAgent(args: RunAgentArgs): Promise<RunResult> {
       // to `provider_assignments.character_video` default.
       // TD-67 (2026-05-27): legacy alias `seedance-standard` retired —
       // see VANIM_PROVIDER_ALLOWLIST comment in animator.ts.
-      let planProviderImplOverride:
-        | 'seedance-fal-img2vid'
-        | 'veo-3-img2vid'
-        | null = null;
+      let planProviderImplOverride: VideoProviderId | null = null;
       if (planAssetId && supabase) {
         // TD-78 (2026-05-27): hard-fail semantics + file_type widening.
         //

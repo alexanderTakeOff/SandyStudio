@@ -43,6 +43,11 @@ export interface FalSeedanceInput {
    */
   quality?: FalSeedanceQualityTier;
   /**
+   * Seedance version. Comes from the EPISODE setting, not from a default in
+   * this file. Absent → '2.0', the only version that renders a real person.
+   */
+  version?: SeedanceVersion;
+  /**
    * Output resolution. Default '720p'. '1080p' costs ~2.25× more per second
    * (Seedance pricing scales with pixel count). Sprint β 2026-05-14.
    */
@@ -118,10 +123,22 @@ export class FalBalanceError extends FalSeedanceError {
   }
 }
 
-// Seedance 2.0 model slugs. Override via env if fal renames them.
+// Seedance model slugs. Override via env if fal renames them.
 //   FAL_SEEDANCE_MODEL_STANDARD — overrides 'standard' tier
 //   FAL_SEEDANCE_MODEL_FAST     — overrides 'fast' tier
-function getSeedanceModelSlug(quality: FalSeedanceQualityTier): string {
+//
+// The VERSION is a per-episode SETTING, never a default hidden in this file
+// (CLAUDE.md §11 п.9). 2.0 stays the baseline because it is the only one that
+// renders a REAL person: 2.5 refuses such frames outright — five refusals in a
+// row on 2026-08-29 against a frame 2.0 shoots without a question. 2.5 buys a
+// single 30s pass instead of 15 and is chosen deliberately, for episodes whose
+// cast is invented.
+export type SeedanceVersion = '2.0' | '2.5';
+
+function getSeedanceModelSlug(
+  quality: FalSeedanceQualityTier,
+  version: SeedanceVersion,
+): string {
   const env =
     quality === 'standard'
       ? process.env.FAL_SEEDANCE_MODEL_STANDARD
@@ -129,8 +146,8 @@ function getSeedanceModelSlug(quality: FalSeedanceQualityTier): string {
   const trimmed = env?.trim();
   if (trimmed && trimmed.length > 0) return trimmed;
   return quality === 'standard'
-    ? 'bytedance/seedance-2.5/image-to-video'
-    : 'bytedance/seedance-2.5/fast/image-to-video';
+    ? `bytedance/seedance-${version}/image-to-video`
+    : `bytedance/seedance-${version}/fast/image-to-video`;
 }
 
 /**
@@ -287,7 +304,7 @@ export async function generateVideoFalSeedance(
   }
 
   const quality = input.quality ?? 'fast';
-  const modelSlug = getSeedanceModelSlug(quality);
+  const modelSlug = getSeedanceModelSlug(quality, input.version ?? '2.0');
   const aspectRatio = input.aspectRatio ?? '16:9';
   // Duration goes as a string enum ("4".."15" for 2.0, "4".."30" for 2.5). We send
   // the EXACT length ordered; anything the model cannot render is refused above.

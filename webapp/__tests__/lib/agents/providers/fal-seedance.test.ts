@@ -83,8 +83,8 @@ describe('generateVideoFalSeedance', () => {
       if (u.startsWith('https://queue.fal.run/') && !u.includes('/requests/')) {
         return jsonResponse({
           request_id: 'req-1',
-          status_url: 'https://queue.fal.run/bytedance/seedance-2.5/requests/req-1/status',
-          response_url: 'https://queue.fal.run/bytedance/seedance-2.5/requests/req-1',
+          status_url: 'https://queue.fal.run/bytedance/seedance-2.0/requests/req-1/status',
+          response_url: 'https://queue.fal.run/bytedance/seedance-2.0/requests/req-1',
         }) as unknown as Response;
       }
       if (u.endsWith('/status')) {
@@ -104,7 +104,7 @@ describe('generateVideoFalSeedance', () => {
       quality: 'standard',
       durationSeconds: 5,
     });
-    expect(seen[0]).toBe('https://queue.fal.run/bytedance/seedance-2.5/image-to-video');
+    expect(seen[0]).toBe('https://queue.fal.run/bytedance/seedance-2.0/image-to-video');
 
     seen.length = 0;
     await generateVideoFalSeedance({
@@ -112,7 +112,19 @@ describe('generateVideoFalSeedance', () => {
       quality: 'fast',
       durationSeconds: 5,
     });
-    expect(seen[0]).toBe('https://queue.fal.run/bytedance/seedance-2.5/fast/image-to-video');
+    expect(seen[0]).toBe('https://queue.fal.run/bytedance/seedance-2.0/fast/image-to-video');
+
+    // Версия — НАСТРОЙКА ЭПИЗОДА, а не умолчание в файле провайдера (§11 п.9).
+    // 2.0 базовая: она единственная снимает РЕАЛЬНОЕ лицо — 2.5 отвергает такие
+    // кадры (пять отказов подряд 29.08 на кадре, который 2.0 снял без вопросов).
+    seen.length = 0;
+    await generateVideoFalSeedance({
+      prompt: 'p',
+      quality: 'standard',
+      durationSeconds: 5,
+      version: '2.5',
+    });
+    expect(seen[0]).toBe('https://queue.fal.run/bytedance/seedance-2.5/image-to-video');
   });
 
   it('honors FAL_SEEDANCE_MODEL_FAST env override', async () => {
@@ -189,8 +201,8 @@ describe('generateVideoFalSeedance', () => {
         return jsonResponse({
           request_id: 'qrz',
           // Truncated to parent (without /image-to-video) — fal's real behavior.
-          status_url: 'https://queue.fal.run/bytedance/seedance-2.5/requests/qrz/status',
-          response_url: 'https://queue.fal.run/bytedance/seedance-2.5/requests/qrz',
+          status_url: 'https://queue.fal.run/bytedance/seedance-2.0/requests/qrz/status',
+          response_url: 'https://queue.fal.run/bytedance/seedance-2.0/requests/qrz',
         }) as unknown as Response;
       }
       if (u.endsWith('/status')) {
@@ -205,9 +217,9 @@ describe('generateVideoFalSeedance', () => {
     await generateVideoFalSeedance({ prompt: 'p', durationSeconds: 4 });
 
     // Status poll must hit the parent-truncated URL exactly.
-    expect(visited).toContain('https://queue.fal.run/bytedance/seedance-2.5/requests/qrz/status');
+    expect(visited).toContain('https://queue.fal.run/bytedance/seedance-2.0/requests/qrz/status');
     // Result fetch likewise — never the full slug.
-    expect(visited).toContain('https://queue.fal.run/bytedance/seedance-2.5/requests/qrz');
+    expect(visited).toContain('https://queue.fal.run/bytedance/seedance-2.0/requests/qrz');
   });
 
   it('classifies an exhausted-balance 403 as a terminal FalBalanceError', async () => {
@@ -369,7 +381,7 @@ describe('generateVideoFalSeedance', () => {
     expect(withoutRef.provider).toBe('seedance-fal');
   });
 
-  it('clamps duration into [4, 30] on 2.5 and forwards as string enum', async () => {
+  it('версия по умолчанию 2.0, длительность уходит строкой-перечислением', async () => {
     let body: Record<string, unknown> = {};
     globalThis.fetch = vi.fn(async (url: string | URL | Request, init?: FetchInit) => {
       const u = String(url);
@@ -388,12 +400,23 @@ describe('generateVideoFalSeedance', () => {
       return mp4Response(new Uint8Array([1])) as unknown as Response;
     }) as unknown as typeof fetch;
 
-    await generateVideoFalSeedance({ prompt: 'p', durationSeconds: 30 });
-    expect(body.duration).toBe('30');
+    await generateVideoFalSeedance({ prompt: 'p', durationSeconds: 15 });
+    expect(body.duration).toBe('15');
 
     await generateVideoFalSeedance({ prompt: 'p', durationSeconds: 4 });
     expect(body.duration).toBe('4');
+
+    // Тридцать секунд существуют только у 2.5 — и только когда её ВЫБРАЛИ.
+    await generateVideoFalSeedance({ prompt: 'p', durationSeconds: 30, version: '2.5' });
+    expect(body.duration).toBe('30');
+
+    // А на умолчании тридцать секунд — ОТКАЗ, а не тихая пятнадцатисекундная
+    // подмена: заказ, который модель не может выполнить, обязан упасть громко.
+    await expect(
+      generateVideoFalSeedance({ prompt: 'p', durationSeconds: 30 }),
+    ).rejects.toThrow(/4..15/);
   });
+
 
   // Клип заказывается ТОЧНОЙ длиной, а не «не длиннее чем» (Директор, 29.08).
   // Обрезка выглядит безобидно и таковой не является: заказанные 30 с молча

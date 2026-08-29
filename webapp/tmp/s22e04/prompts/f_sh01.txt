@@ -1,0 +1,19 @@
+Photorealistic still, real photograph, taken on a real camera. This is the first frame of a video shot.
+
+Image 1 — LOCATION reference: the place. A residential courtyard of an old Soviet industrial district in the late afternoon — plain brick and panel housing blocks, peeling paint, worn asphalt, a heating-main duct running low along the ground in its concrete casing, poplar trees casting torn shadows, factory chimneys hazy between the buildings. Use it for the background, its surfaces and its low warm sunlight.
+
+Image 2 — IDENTITY reference: the man's face. Reproduce his face exactly — the shape of the face, the cheekbones and the nasal bridge, the eyes; keep his moles, any small scars and his natural facial asymmetry. Nothing else from Image 2.
+
+AGE — this overrides the apparent age of Image 2, which is younger. Render him at SIXTY-TWO years old, and make the age unmistakable at a glance: hair grey to silver-grey at the sides and through the top, thinner at the temples with the hairline receded; skin of a man in his sixties — settled nasolabial folds, lines across the forehead and at the outer eyes, slight looseness under the jaw and at the neck, hands with visible veins and age. Keep him healthy, upright and vigorous, NOT frail — an active man of sixty-two, not a man of fifty.
+
+COMPOSE — a candid documentary moment, NOT a posed portrait. The man stands FULL LENGTH in the courtyard beside the opened heating-main duct, his weight on one leg, one hand still lowered toward the taped insulation he has just touched, the other loose at his side. Body turned three-quarters, head turning back toward the camera, mouth closed, no smile. The mood is plain and businesslike with a working man's ease.
+
+FRAMING — FULL-LENGTH, vertical: the WHOLE figure is inside the frame from the top of his head to the soles of his shoes, with air above him and asphalt visible below his feet. Nothing of the body is cut by the frame edge and nothing of the body is hidden behind an object — the duct casing stays to his side, never in front of his legs. He occupies roughly the central third of the height.
+
+DETAILS: dark trousers with a belt, a light shirt with a tie, SLEEVES ROLLED UP to mid-forearm, no jacket. Plain leather shoes. Slight informality of a man who has been walking the yard, not of a man on a stage. Skin keeps visible pores and texture, matte, no oily glare, no tan, no waxy retouch.
+
+CAMERA: about five meters away, 35mm lens, chest height, natural proportions, the courtyard readable behind him, moderate depth of field with his face sharp.
+
+LIGHT: low late-afternoon sun from behind and to the side, warm and soft, long shadows on the asphalt, no artificial fill, medium contrast.
+
+EXCLUSIONS: no man in his forties or fifties, no dark full head of hair, no smoothed youthful skin, no cropped legs, no cropped feet, no object covering the lower body, no podium, no microphones, no stage, no smile, no crowd, no banner, no political symbol, no text, no watermark, no second person.

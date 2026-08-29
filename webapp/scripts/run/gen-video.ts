@@ -234,8 +234,22 @@ export default defineTool(
     // умолчание инструмента, а не роняем вызов.
     const effectiveResolution = resolved.resolution ?? '720p';
     const effectiveTier = wasGiven('tier') ? tier : resolved.qualityTier;
+    // ПРОВАЙДЕР резолвился тем же резолвером и ВЫБРАСЫВАЛСЯ: инструмент звал
+    // Seedance напрямую, поэтому настройка «провайдер» не управляла прямым путём
+    // вообще — как аспект и разрешение до 10.08. Версия Seedance теперь приходит
+    // ОТСЮДА, из настроек эпизода: 2.0 снимает реальных людей, 2.5 их отвергает,
+    // и цена ошибки — молчаливый отказ площадки посреди прогона.
+    const providerId = resolved.providerId;
+    if (providerId !== 'seedance-fal-img2vid' && providerId !== 'seedance-25-fal-img2vid') {
+      throw new Error(
+        `D99: настройки эпизода выбрали провайдера ${providerId}, а этот инструмент умеет ` +
+          'только Seedance. Смени провайдера в настройках эпизода или сними кадр другим инструментом.',
+      );
+    }
+    const seedanceVersion = providerId === 'seedance-25-fal-img2vid' ? '2.5' : '2.0';
     console.log(
-      `аспект=${effectiveAspect} · разрешение=${effectiveResolution} · тир=${effectiveTier}` +
+      `провайдер=${providerId} (Seedance ${seedanceVersion}, источник: ${resolved.source.provider})` +
+        ` · аспект=${effectiveAspect} · разрешение=${effectiveResolution} · тир=${effectiveTier}` +
         ` (${episodeVideoConfig ? 'настройки эпизода' : 'умолчание инструмента'};` +
         ` тир: ${wasGiven('tier') ? 'аргумент' : 'из настроек/умолчания'})`,
     );
@@ -255,6 +269,7 @@ export default defineTool(
       aspectRatio: effectiveAspect,
       resolution: effectiveResolution,
       quality: effectiveTier,
+      version: seedanceVersion,
       referenceImageBase64: readFileSync(paddedAbs).toString('base64'),
       referenceImageMime: 'image/png',
       seed,
@@ -308,7 +323,7 @@ export default defineTool(
         // их плоскими полями по эталону exec-vgen.
         recipe: {
           prompt,
-          provider: 'seedance-fal-img2vid',
+          provider: providerId,
           model: res.model_id,
           tier: effectiveTier,
           resolution: effectiveResolution,

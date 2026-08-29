@@ -18,7 +18,10 @@ export type VgenQualityTier = 'fast' | 'standard';
 export type VgenResolution = '480p' | '720p' | '1080p';
 // Phase 2 (2026-05-13): widened to include Seedance 2.0 via fal.ai. Director
 // directive: new default is Seedance Fast; Veo remains available via dropdown.
-export type VgenProviderId = 'veo-3-img2vid' | 'seedance-fal-img2vid';
+export type VgenProviderId =
+  | 'veo-3-img2vid'
+  | 'seedance-fal-img2vid'
+  | 'seedance-25-fal-img2vid';
 
 export interface VgenDefaults {
   aspect_ratio: VgenAspectRatio;

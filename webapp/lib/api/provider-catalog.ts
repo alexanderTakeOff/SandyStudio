@@ -93,7 +93,7 @@ export function getProviderCatalog(): ProviderCatalog {
       },
       {
         id: 'seedance-fal',
-        display_name: 'Seedance 2.5 (text-to-video)',
+        display_name: 'Seedance 2.0 (text-to-video)',
         vendor: 'ByteDance via fal.ai',
         envKey: 'FAL_KEY',
         adapter_ready: true,
@@ -127,11 +127,19 @@ export function getProviderCatalog(): ProviderCatalog {
       },
       {
         id: 'seedance-fal-img2vid',
+        display_name: 'Seedance 2.0 (image-to-video)',
+        vendor: 'ByteDance via fal.ai',
+        envKey: 'FAL_KEY',
+        adapter_ready: true,
+        cost_hint: '~$0.3024/s (standard) · ~$0.2419/s (fast) — 4–15с; снимает реальные лица',
+      },
+      {
+        id: 'seedance-25-fal-img2vid',
         display_name: 'Seedance 2.5 (image-to-video)',
         vendor: 'ByteDance via fal.ai',
         envKey: 'FAL_KEY',
         adapter_ready: true,
-        cost_hint: '~$0.3024/s (standard) · ~$0.2419/s (fast) — ставка 2.0, у 2.5 не опубликована; до 30с одним проходом',
+        cost_hint: 'до 30с ОДНИМ проходом · цена не опубликована, считаем по ставке 2.0 · ОТКАЗЫВАЕТ кадрам с реальными людьми',
       },
       {
         id: 'veo-3-img2vid',

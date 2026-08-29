@@ -24,7 +24,10 @@ export type VideoAspectRatio =
   | 'auto';
 export type VideoQualityTier = 'fast' | 'standard';
 export type VideoResolution = '480p' | '720p' | '1080p';
-export type VideoProviderId = 'seedance-fal-img2vid' | 'veo-3-img2vid';
+export type VideoProviderId =
+  | 'seedance-fal-img2vid'
+  | 'seedance-25-fal-img2vid'
+  | 'veo-3-img2vid';
 
 export interface VideoProviderCapabilities {
   supports_aspects: ReadonlyArray<VideoAspectRatio>;
@@ -59,6 +62,28 @@ export const VIDEO_PROVIDER_CAPS: Readonly<Record<VideoProviderId, VideoProvider
     supports_end_image: true,
     min_duration_s: 4,
     max_duration_s: 15,
+    max_prompt_chars: 3000,
+    cost_usd_per_second: { fast: 0.2419, standard: 0.3024 },
+    resolution_cost_mult: { '480p': 0.55, '720p': 1.0, '1080p': 2.25 },
+  },
+  // Seedance 2.5 — тот же вызов, но один проход идёт до 30 секунд вместо 15.
+  // ВТОРАЯ граница провайдера, которой нет ни на одной странице документации:
+  // 2.5 ОТКАЗЫВАЕТ кадрам с реальными людьми (content_policy_violation ·
+  // partner_validation_failed) — пять отказов подряд 29.08 на кадре, который 2.0
+  // снимает без вопросов. Поэтому это ОТДЕЛЬНАЯ запись, выбираемая на эпизод, а
+  // не замена 2.0: эпизоды с живым заказчиком обязаны оставаться на 2.0.
+  // Цена 2.5 fal не публикует — держим ставку 2.0, пока не увидим счёт.
+  'seedance-25-fal-img2vid': {
+    label: 'Seedance 2.5 (fal.ai)',
+    sub: '4-30s одним проходом · НЕ снимает реальные лица',
+    supports_aspects: ['16:9', '9:16', '1:1', '21:9', '4:3', '3:4', 'auto'],
+    supports_qualities: ['fast', 'standard'],
+    supports_resolutions: ['480p', '720p'],
+    supports_reference_image: true,
+    supports_seed: true,
+    supports_end_image: true,
+    min_duration_s: 4,
+    max_duration_s: 30,
     max_prompt_chars: 3000,
     cost_usd_per_second: { fast: 0.2419, standard: 0.3024 },
     resolution_cost_mult: { '480p': 0.55, '720p': 1.0, '1080p': 2.25 },

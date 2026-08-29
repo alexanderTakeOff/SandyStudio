@@ -68,6 +68,9 @@ export type VgenProvider = VideoProviderId;
 const COST_RATE_USD_PER_SECOND: Record<VgenProvider, Record<QualityTier, number>> = {
   'veo-3-img2vid': { fast: 0.075, standard: 0.15 },
   'seedance-fal-img2vid': { fast: 0.2419, standard: 0.3024 },
+  // Цена 2.5 fal не публикует — держим ставку 2.0, чтобы предпросмотр не врал
+  // в меньшую сторону; правится по первому реальному счёту.
+  'seedance-25-fal-img2vid': { fast: 0.2419, standard: 0.3024 },
 };
 
 const ASPECT_OPTIONS: Array<{ value: AspectRatio; label: string; sub: string }> = [
