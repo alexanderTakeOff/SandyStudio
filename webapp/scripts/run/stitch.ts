@@ -16,6 +16,7 @@ import {
   buildMusicAudioFilter,
   assertStreamableDelivery,
   DELIVERY_MUX_ARGS,
+  runFfprobe,
   type ConcatShotEntry,
 } from '../../lib/providers/ffmpeg-stitch';
 import { cachedFileIfPresent } from '../../lib/media-cache';
@@ -153,12 +154,48 @@ export default defineTool(
     const work = join(dirname(out), '_work');
     mkdirSync(work, { recursive: true });
 
+    // ЗВУК САМИХ КЛИПОВ (30.08). Инструмент кодировал кат с `-an`, когда не было
+    // МУЗЫКИ, — и вместе с музыкой выбрасывал речь, уже сведённую в клипы. На
+    // говорящей голове это уничтожало весь ролик на последней станции: 11.08
+    // починили музыку, а класс остался — звук клипов не мапился никогда.
+    //
+    // Concat-демуксер требует ОДИНАКОВОГО набора потоков у всех кусков, поэтому
+    // немой чёрный хвост и был причиной, по которой проще было отключить звук
+    // целиком. Хвост получает тишину, когда звук есть у клипов.
+    const audioFlags = await Promise.all(
+      parts.map(async (e) => {
+        const probe = (await runFfprobe([
+          '-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=codec_type',
+          '-of', 'default=nw=1:nk=1', e.path,
+        ])) ?? '';
+        return probe.includes('audio');
+      }),
+    );
+    const withAudio = audioFlags.filter(Boolean).length;
+    if (withAudio > 0 && withAudio < parts.length) {
+      const silent = parts.filter((_, i) => !audioFlags[i]).map((e) => e.path);
+      throw new Error(
+        'D99: часть клипов со звуком, часть немые — склейка потеряла бы звук молча. ' +
+          `Немые: ${silent.join(', ')}. Озвучь их или собери кат из однородных кусков.`,
+      );
+    }
+    const clipsHaveAudio = withAudio === parts.length && parts.length > 0;
+
     // Black tail, built to match the clips' geometry and frame rate exactly.
     const tailPath = join(work, 'tail.mp4');
-    ff([
-      '-f', 'lavfi', '-i', `color=c=black:s=720x1280:r=24:d=${tail}`,
-      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', tailPath,
-    ]);
+    ff(
+      clipsHaveAudio
+        ? [
+            '-f', 'lavfi', '-i', `color=c=black:s=720x1280:r=24:d=${tail}`,
+            '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo',
+            '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+            '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2', tailPath,
+          ]
+        : [
+            '-f', 'lavfi', '-i', `color=c=black:s=720x1280:r=24:d=${tail}`,
+            '-c:v', 'libx264', '-pix_fmt', 'yuv420p', tailPath,
+          ],
+    );
     parts.push({ path: tailPath });
 
     // Список пишет ОБЩИЙ билдер (`ffmpeg-stitch.ts`) — тот же, что у агентского
@@ -198,10 +235,24 @@ export default defineTool(
     // Короткий трек зацикливается, иначе `-shortest` обрежет КАТ по длине музыки.
     if (musicPath) args.push('-stream_loop', '-1', '-i', musicPath);
     args.push('-c:v', 'libx264', '-preset', 'medium', '-crf', '19', '-r', '24');
-    if (musicPath) {
+    if (musicPath && clipsHaveAudio) {
+      // Речь клипов и музыка СМЕШИВАЮТСЯ. Раньше музыка просто занимала место
+      // звука — на немом мультфильме это незаметно, на говорящей голове это
+      // потеря реплики целиком.
+      const music = audioFilter ? `[1:a]${audioFilter}[m]` : '[1:a]anull[m]';
+      args.push(
+        '-filter_complex',
+        `${music};[0:a][m]amix=inputs=2:duration=first:normalize=0[a]`,
+        '-map', '0:v', '-map', '[a]',
+        '-c:a', 'aac', '-b:a', '192k', '-shortest',
+      );
+    } else if (musicPath) {
       args.push('-map', '0:v', '-map', '1:a');
       if (audioFilter) args.push('-filter:a', audioFilter);
       args.push('-c:a', 'aac', '-b:a', '192k', '-shortest');
+    } else if (clipsHaveAudio) {
+      args.push('-map', '0:v', '-map', '0:a', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2');
+      console.log('звук клипов сохранён в кате (речь уже сведена на станции звука)');
     } else {
       args.push('-an');
     }
