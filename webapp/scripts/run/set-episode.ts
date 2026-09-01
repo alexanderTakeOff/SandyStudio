@@ -142,7 +142,7 @@ export default defineTool(
     const { error: upErr } = await sb.from('episodes').update(patch).eq('id', id);
     if (upErr) throw new Error(`запись эпизода: ${upErr.message}`);
 
-    await logEvent(sb as never, {
+    const trace = await logEvent(sb as never, {
       episode_id: id,
       event_type: 'episode_config_changed',
       title: `Конфигурация эпизода: ${changes.join(' · ')}`,
@@ -153,5 +153,25 @@ export default defineTool(
 
     console.log(`${row.episode_code}: ${changes.join(' · ')}`);
     if (arg('approve-budget') === 'yes') console.log(`основание: ${arg('reason')}`);
+
+    // СЛЕД РЕШЕНИЯ ОБЯЗАТЕЛЕН (Директор, 30.08). Настройки уже применены — их
+    // не откатываем, работа сделана. Но перо, которым Директор задаёт потолок и
+    // утверждает бюджет СЛОВОМ, не имеет права молча оставить это без следа:
+    // до 30.08 в ленте было НОЛЬ записей `episode_config_changed` против 186
+    // `episode_settings_changed` из UI, и отличить решение Директора от
+    // самоназначенного было нечем. Падаем кодом 2 ПОСЛЕ применения: настройка
+    // на месте, а отказ виден и чинится одним действием.
+    if (!trace.logged) {
+      console.error(
+        `СЛЕД НЕ ЗАПИСАН: ${trace.error ?? 'причина неизвестна'}.`,
+      );
+      console.error(
+        'Настройки ПРИМЕНЕНЫ, но решение не аудируемо. Если отказ по CHECK-констрейнту —',
+      );
+      console.error(
+        'применить миграцию 0059_activity_events_type_catchup_2.sql и повторить вызов.',
+      );
+      process.exitCode = 2;
+    }
   },
 );

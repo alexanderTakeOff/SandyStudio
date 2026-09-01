@@ -40,10 +40,18 @@ export interface ActivityEventInput {
  * Director input. Both the insert and the Inngest send are fire-and-forget;
  * neither blocks nor throws into the caller.
  */
+/**
+ * Итог записи следа. Вызывающий, которому след ВАЖЕН (перо set-episode),
+ * обязан его проверить: провал аудита больше не считается мелочью.
+ */
+export interface LogEventResult {
+  logged: boolean;
+  error?: string;
+}
 export async function logEvent(
   supabase: ServerSupabaseClient,
   input: ActivityEventInput,
-): Promise<void> {
+): Promise<LogEventResult> {
   const payload = {
     event_type: input.event_type,
     severity: input.severity ?? 'info',
@@ -62,19 +70,32 @@ export async function logEvent(
     .select('id')
     .maybeSingle();
   if (error) {
-    if (process.env.NODE_ENV !== 'production') {
-      // eslint-disable-next-line no-console
-      console.error('[logEvent] failed:', error.message, payload);
-    }
-    return;
+    // ПРОВАЛ АУДИТА КРИЧИТ ВСЕГДА (Директор, 30.08). Раньше ошибка печаталась
+    // только вне production и в проде исчезала совсем. Цена замерена: ноль
+    // записей `episode_config_changed` против 186 `episode_settings_changed` —
+    // всё, что Директор задавал СЛОВОМ, отвергалось CHECK-констрейнтом и
+    // пропадало без звука. Миграция 0035 чинила ровно этот случай и добавила
+    // ОДНО имя; класс пережил починку, потому что молчал именно логгер.
+    //
+    // Не бросаем: главная работа вызывающего к этому моменту уже сделана, и
+    // ронять успешный аппрув из-за аудита нельзя. Но тихо терять след — тоже
+    // нельзя, поэтому провал печатается всегда и возвращается вызывающему,
+    // чтобы тот, кому след важен (перо `set-episode`), мог упасть сам.
+    // eslint-disable-next-line no-console
+    console.error(
+      `[logEvent] СЛЕД НЕ ЗАПИСАН · ${input.event_type}: ${error.message}`,
+      payload,
+    );
+    return { logged: false, error: error.message };
   }
 
-  if (!isActionableEventType(input.event_type)) return;
+  const ok = { logged: true } as const;
+  if (!isActionableEventType(input.event_type)) return ok;
   // Loop-breaker (2026-06-25): never wake Polina to react to her OWN decision /
   // dispatch (actor = AI principal). The audit row above is already written; we
   // skip only the `pa/notify-needed` fan-out. Pipeline advance is mechanical,
   // so the chain still progresses. Stops the watchdog↔auto-react cost spiral.
-  if (isSelfCausedNotify(input.event_type, input.actor)) return;
+  if (isSelfCausedNotify(input.event_type, input.actor)) return ok;
   // Loop-breaker (2026-06-28, S2/F3): a PERSISTENT billing/quota failure returns
   // the same wall on every retry. Waking Polina to "react" to it just makes her
   // re-fire the agent into the same wall (cross-wake spend spiral). The emitter
@@ -82,10 +103,10 @@ export async function logEvent(
   // Director (the audit row IS written + visible in the feed), but DON'T spend a
   // model wake. The Director is the only one who can top up funds.
   if ((input.metadata as { auto_react?: unknown } | null | undefined)?.auto_react === false) {
-    return;
+    return ok;
   }
   const triggerId = data?.id;
-  if (!triggerId) return;
+  if (!triggerId) return ok;
 
   // Fire-and-forget — Inngest send must never block or throw into the caller.
   void inngest
@@ -112,4 +133,6 @@ export async function logEvent(
         console.error('[logEvent] pa/notify-needed send failed:', sendErr);
       }
     });
+
+  return ok;
 }
