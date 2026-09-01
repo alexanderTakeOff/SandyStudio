@@ -49,7 +49,15 @@ function isQuality(v: unknown): v is VgenQualityTier {
 }
 
 function isProviderId(v: unknown): v is VgenProviderId {
-  return v === 'veo-3-img2vid' || v === 'seedance-fal-img2vid';
+  // Список обязан покрывать ВЕСЬ union выше. 29.08 в union добавили
+  // seedance-25-fal-img2vid, а сюда нет — и серийное умолчание молча
+  // возвращалось на 2.0. Тот же класс, что и всё остальное сегодня: правку
+  // внесли в одно место из двух, и второе промолчало.
+  return (
+    v === 'veo-3-img2vid' ||
+    v === 'seedance-fal-img2vid' ||
+    v === 'seedance-25-fal-img2vid'
+  );
 }
 
 function isResolution(v: unknown): v is VgenResolution {

@@ -53,7 +53,13 @@ export default defineTool(
       'video-provider': { about: 'провайдер видео, напр. `seedance-fal-img2vid`', default: '' },
       aspect: { about: 'соотношение сторон рендера', default: '', values: ['', '9:16', '16:9', '1:1'] },
       resolution: { about: 'разрешение рендера', default: '', values: ['', '480p', '720p', '1080p'] },
-      tier: { about: 'тир качества видео', default: '', values: ['', 'lite', 'standard', 'pro'] },
+      // Словарь ПЕРА обязан совпадать с каноном `VideoQualityTier`. Стояло
+      // `lite · standard · pro` — из трёх слов существовало ОДНО. `pro` и `lite`
+      // доезжали до базы, а резолвер молча понижал их до самого дешёвого `fast`
+      // и при этом рапортовал источник «эпизод»: карта источников врала дважды.
+      // Замер 30.08: у E03 в базе `pro`, все десять клипов сняты `standard` —
+      // уцелело только потому, что оператор набирал `--tier` руками на каждом.
+      tier: { about: 'тир качества видео', default: '', values: ['', 'fast', 'standard'] },
       status: { about: 'статус эпизода; без него не трогается', default: '' },
     },
     env: {

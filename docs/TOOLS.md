@@ -435,7 +435,7 @@ npx tsx scripts/run/set-episode.ts [--ceiling <ceiling>] [--approve-budget <appr
 | `--video-provider` | — | `` | — | провайдер видео, напр. `seedance-fal-img2vid` |
 | `--aspect` | — | `` | `` · `9:16` · `16:9` · `1:1` | соотношение сторон рендера |
 | `--resolution` | — | `` | `` · `480p` · `720p` · `1080p` | разрешение рендера |
-| `--tier` | — | `` | `` · `lite` · `standard` · `pro` | тир качества видео |
+| `--tier` | — | `` | `` · `fast` · `standard` | тир качества видео |
 | `--status` | — | `` | — | статус эпизода; без него не трогается |
 
 **env:**

@@ -77,6 +77,23 @@ export interface ResolveVideoParamsArgs {
   deliveryAspect?: VideoAspectRatio | null;
 }
 
+/** Подмена настройки под контракт провайдера — с указанием, ОТКУДА пришло
+ *  исходное значение. Источник и решает: человеческое значение подменять
+ *  нельзя, унаследованное — можно, но громко. */
+export interface SettingSubstitution {
+  field: string;
+  requested: string;
+  applied: string;
+  source: string;
+}
+
+/** Отказ применить настройку, которую задал человек, а провайдер не умеет. */
+export class SettingRejectedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SettingRejectedError';
+  }
+}
 export interface EffectiveVideoParams {
   providerId: VideoProviderId;
   aspectRatio: VideoAspectRatio;
@@ -86,6 +103,8 @@ export interface EffectiveVideoParams {
   /** Which layer won each field — surfaced in logs so a "lost directive" is
    *  diagnosable at a glance instead of inferred from output dimensions. */
   source: Record<'provider' | 'aspect' | 'quality' | 'resolution', string>;
+  /** Пусто = ни одна настройка не подгонялась. */
+  substitutions: SettingSubstitution[];
 }
 
 function firstDefined<T>(...vals: Array<T | null | undefined>): T | undefined {
@@ -201,7 +220,19 @@ export function resolveVideoParams(
           ? 'episode'
           : 'series';
 
-  // Clamp aspect + quality to the resolved provider's contract.
+  // Подгонка под контракт провайдера — и ГРАНИЦА, где обоснованная замена
+  // отделяется от молчаливой (Директор, 30.08: «по провайдерам возможна
+  // обоснованная замена, а то, что Директор задал, должно быть в фокусе
+  // контроля»).
+  //
+  // Замер, оплативший эту правку: у E03 в настройках стоял `quality_tier: pro`,
+  // а все десять клипов сняты `standard` — значение Директора подменялось без
+  // единой строки в логе, и панель настроек была декорацией.
+  //
+  // Разделяем по ИСТОЧНИКУ, а не по значению: пришло из слоя `episode`/`shot`
+  // (то есть от человека) — подмена запрещена, это ОТКАЗ с именем поля. Пришло
+  // из серии, доставки или умолчания — подгонка законна (Veo физически не умеет
+  // 1080p), но обязана кричать в лог, а не молчать.
   const normalized = normalizeControls(
     {
       prompt: '',
@@ -211,6 +242,37 @@ export function resolveVideoParams(
     },
     caps,
   );
+  const substitutions: SettingSubstitution[] = [];
+  if (normalized.aspect_ratio !== aspect.value) {
+    substitutions.push({
+      field: 'aspect_ratio',
+      requested: aspect.value,
+      applied: normalized.aspect_ratio,
+      source: aspect.source,
+    });
+  }
+  if (normalized.quality_tier !== quality.value) {
+    substitutions.push({
+      field: 'quality_tier',
+      requested: quality.value,
+      applied: normalized.quality_tier,
+      source: quality.source,
+    });
+  }
+  for (const s of substitutions) {
+    const line =
+      `настройка ${s.field}: запрошено «${s.requested}», провайдер ${provider.value} ` +
+      `такого не умеет (умеет: ${
+        s.field === 'aspect_ratio'
+          ? caps.supports_aspects.join(', ')
+          : caps.supports_qualities.join(', ')
+      })`;
+    if (s.source === 'episode' || s.source === 'shot') {
+      throw new SettingRejectedError(`${line}. Это значение задал ЧЕЛОВЕК — молча понизить его нельзя: смени провайдера или задай значение, которое он умеет.`);
+    }
+    // eslint-disable-next-line no-console
+    console.warn(`[resolveVideoParams] ${line}; источник «${s.source}» → идём на «${s.applied}»`);
+  }
 
   return {
     providerId: provider.value,
@@ -223,6 +285,7 @@ export function resolveVideoParams(
       quality: quality.source,
       resolution: resolutionSource,
     },
+    substitutions,
   };
 }
 
