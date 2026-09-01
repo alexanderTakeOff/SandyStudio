@@ -25,6 +25,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import type { Database } from './supabase/types.gen';
+import { SUBSCRIPTION_TIER_MARK } from './budget-split';
 
 const PG_UNIQUE_VIOLATION = '23505';
 
@@ -322,16 +323,28 @@ export async function recordCost(
   input: RecordCostInput
 ): Promise<RecordCostResult> {
   const { jobId, episodeId, agentId, costUsd } = input;
+  // Ход ума на подписке — НЕ деньги, а мера нагрузки по прайсу API (Директор,
+  // 10.08; единая правда — lib/budget-split.ts). Строка в леджер идёт, счётчик
+  // и потолок он не трогает. Закон живёт ЗДЕСЬ, а не в вызывающем: пока он жил
+  // «мимо recordCost», каждое новое перо решало вопрос заново — и три пера
+  // решили его молчанием (E03: счётчик $3,91 при $43,32 производства).
+  const isSubscriptionEstimate = String(input.modelOrTier ?? '').includes(
+    SUBSCRIPTION_TIER_MARK
+  );
   const reservedUsd = input.reservedUsd;
   const isReconciliation = reservedUsd !== undefined;
   // A reservation already passed the ceiling gate atomically, so reconciliation
   // never re-checks the ceiling — it only settles the (actual − reserved) delta.
-  const enforceCeiling = isReconciliation ? false : input.enforceCeiling ?? true;
+  const enforceCeiling =
+    isSubscriptionEstimate || isReconciliation ? false : input.enforceCeiling ?? true;
   // The amount we still need to apply to budget_spent. Reconciliation applies the
   // delta vs the reservation (can be negative → refund the over-reservation);
   // the normal path applies the full cost.
-  const incrementUsd =
-    reservedUsd !== undefined ? costUsd - reservedUsd : costUsd;
+  const incrementUsd = isSubscriptionEstimate
+    ? 0
+    : reservedUsd !== undefined
+      ? costUsd - reservedUsd
+      : costUsd;
 
   // ── Step 1: read current episode budget (skip if no episode bound) ─────────
   // Used only for the enforce-path pre-check below (so we can throw a typed

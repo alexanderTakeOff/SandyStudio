@@ -9,6 +9,7 @@ import { writeFileSync, readFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { sb, seriesId } from './_env';
 import { defineTool } from './_tool';
+import { recordCost } from '../../lib/budget';
 import { shotFromFilename, traceInStudio, assertEpisodeReadyToSpend } from './_asset';
 import { openAIEditsMultiProvider } from '../../lib/providers/openai-edits-multi';
 import { readAssetMediaAsBase64 } from '../../lib/media-cache';
@@ -189,22 +190,27 @@ export default defineTool(
     writeFileSync(abs, Buffer.from(res.b64_data, 'base64'));
 
     const cost = res.cost_usd ?? COST_USD[quality] ?? 0;
-    // `job_id` is FK-bound to `jobs` — a direct call has no job row, so it goes in
-    // NULL (D41). And the insert error is CHECKED: the first version ignored it
-    // and the ledger stayed silently empty while money was being spent.
-    const { error: ledgerErr } = await sb.from('budget_log').insert({
-      job_id: null,
-      episode_id: env('RUN_EPISODE_ID'),
-      agent_id: 'DIRECT-RUN',
-      api_provider: 'openai',
-      model_or_tier: `gpt-image-2/${quality}/${size}`,
-      operation: `frame:${out.split(/[\\/]/).pop()}`,
-      cost_usd: cost,
-      duration_ms: ms,
-    });
-
-    if (ledgerErr) {
-      console.error(`LEDGER FAILED (money spent, not recorded): ${ledgerErr.message}`);
+    // Леджер — ЕДИНОЙ дверью `recordCost`, а не сырым insert'ом: она в том же
+    // движении бампает `episodes.budget_spent`, которым меряет потолок остальная
+    // студия. Сырая вставка писала строку и не трогала счётчик — E03 показывал
+    // $3,91 при $43,32 производственных трат.
+    try {
+      await recordCost(sb as never, {
+        jobId: null,
+        episodeId: env('RUN_EPISODE_ID'),
+        agentId: 'DIRECT-RUN',
+        apiProvider: 'openai',
+        modelOrTier: `gpt-image-2/${quality}/${size}`,
+        operation: `frame:${out.split(/[\\/]/).pop()}`,
+        costUsd: cost,
+        durationMs: ms,
+        // Деньги уже у провайдера — отказ по потолку здесь только потерял бы улику.
+        // Пред-тратный гейт прямых перьев стоит выше, в `assertEpisodeSpendable`.
+        enforceCeiling: false,
+      });
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      console.error(`LEDGER FAILED (money spent, not recorded): ${message}`);
       process.exit(2);
     }
 

@@ -23,6 +23,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { sb } from './_env';
 import { defineTool } from './_tool';
+import { recordCost } from '../../lib/budget';
 import { shotFromFilename, traceInStudio, assertEpisodeReadyToSpend } from './_asset';
 import { generateVideoFalSeedance } from '../../lib/providers/fal-seedance';
 import { extractShotsFromStoryboard } from '../../lib/api/animatic-shotlist';
@@ -285,18 +286,25 @@ export default defineTool(
     mkdirSync(dirname(abs), { recursive: true });
     writeFileSync(abs, Buffer.from(res.mp4_b64, 'base64'));
 
-    const { error: ledgerErr } = await sb.from('budget_log').insert({
-      job_id: null,
-      episode_id: env('RUN_EPISODE_ID'),
-      agent_id: 'DIRECT-RUN',
-      api_provider: 'fal',
-      model_or_tier: `${res.model_id}/${effectiveTier}/${effectiveResolution}/${effectiveAspect}`,
-      operation: `clip:${out.split(/[\\/]/).pop()}`,
-      cost_usd: res.cost_usd,
-      duration_ms: ms,
-    });
-    if (ledgerErr) {
-      console.error(`LEDGER FAILED (money spent, not recorded): ${ledgerErr.message}`);
+    // Леджер — ЕДИНОЙ дверью `recordCost` (30.08): она в том же движении бампает
+    // `episodes.budget_spent`, по которому остальная студия меряет потолок. Сырая
+    // вставка писала строку и счётчик не трогала.
+    try {
+      await recordCost(sb as never, {
+        jobId: null,
+        episodeId: env('RUN_EPISODE_ID'),
+        agentId: 'DIRECT-RUN',
+        apiProvider: 'fal',
+        modelOrTier: `${res.model_id}/${effectiveTier}/${effectiveResolution}/${effectiveAspect}`,
+        operation: `clip:${out.split(/[\\/]/).pop()}`,
+        costUsd: res.cost_usd,
+        durationMs: ms,
+        // Деньги уже у провайдера — отказ по потолку здесь только потерял бы улику.
+        enforceCeiling: false,
+      });
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      console.error(`LEDGER FAILED (money spent, not recorded): ${message}`);
       process.exit(2);
     }
 

@@ -23,6 +23,7 @@ import { existsSync, readFileSync, statSync, writeFileSync, mkdirSync } from 'no
 import { basename, dirname, resolve } from 'node:path';
 import { sb, runEnv } from './_env';
 import { defineTool } from './_tool';
+import { recordCost } from '../../lib/budget';
 import { fetchWithTimeout, FETCH_TIMEOUTS } from '../../lib/providers/fetch-with-timeout';
 import { probeDurationSeconds } from '../../lib/providers/ffmpeg-stitch';
 
@@ -124,17 +125,22 @@ export default defineTool(
 
     const episodeId = runEnv('RUN_EPISODE_ID');
     if (episodeId) {
-      const { error } = await sb.from('budget_log').insert({
-        job_id: null,
-        episode_id: episodeId,
-        agent_id: 'DIRECT-RUN',
-        api_provider: 'openai',
-        model_or_tier: arg('model'),
-        operation: `hear:${basename(file)}`,
-        cost_usd: cost,
-        duration_ms: ms,
-      });
-      if (error) console.error(`ЛЕДЖЕР НЕ ПРИНЯЛ (деньги потрачены, не записаны): ${error.message}`);
+      try {
+        await recordCost(sb as never, {
+          jobId: null,
+          episodeId,
+          agentId: 'DIRECT-RUN',
+          apiProvider: 'openai',
+          modelOrTier: arg('model'),
+          operation: `hear:${basename(file)}`,
+          costUsd: cost,
+          durationMs: ms,
+          enforceCeiling: false,
+        });
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        console.error(`ЛЕДЖЕР НЕ ПРИНЯЛ (деньги потрачены, не записаны): ${message}`);
+      }
     } else {
       console.error('ЛЕДЖЕР МИМО: нет RUN_EPISODE_ID — трата $' + cost.toFixed(4) + ' не записана');
     }

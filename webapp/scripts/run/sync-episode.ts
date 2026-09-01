@@ -18,6 +18,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { defineTool } from './_tool';
+import { splitLedger, type LedgerRow } from '../../lib/budget-split';
 import { sb } from './_env';
 import { persistAsset, episodeCode } from './_asset';
 
@@ -250,19 +251,27 @@ export default defineTool(
     }
 
     // ── 3. Деньги ──────────────────────────────────────────────────────────
+    // Свод идёт по ТОМУ ЖЕ правилу, по которому потолок меряют все остальные:
+    // `splitLedger` (Директор, 10.08) — подписочные ходы ума деньгами не являются.
+    // Раньше здесь стояла собственная сумма ПО ВСЕМУ леджеру: свод затаскивал в
+    // счётчик оценку Полины и делал его несравнимым с потолком. У S20-E07 это дало
+    // счётчик $105,03 при $29,12 производства — число, которое не значило ничего.
     const { data: ledger, error: ledgerErr } = await sb
       .from('budget_log')
-      .select('cost_usd')
+      .select('cost_usd,model_or_tier')
       .eq('episode_id', episodeId);
     if (ledgerErr) throw new Error(`budget_log read failed: ${ledgerErr.message}`);
 
-    const spent = (ledger ?? []).reduce((sum, r) => sum + Number(r.cost_usd), 0);
+    const { direct, indirect } = splitLedger((ledger ?? []) as LedgerRow[]);
     const { error: epErr } = await sb
       .from('episodes')
-      .update({ budget_spent: spent })
+      .update({ budget_spent: direct })
       .eq('id', episodeId);
     if (epErr) throw new Error(`episode update failed: ${epErr.message}`);
 
-    console.log(`ДЕНЬГИ сведены: $${spent.toFixed(2)} по ${(ledger ?? []).length} строкам леджера`);
+    console.log(
+      `ДЕНЬГИ сведены: $${direct.toFixed(2)} производства по ${(ledger ?? []).length} строкам леджера` +
+        (indirect > 0 ? ` · подписочных ходов ума на $${indirect.toFixed(2)} — в потолок не идут` : ''),
+    );
   },
 );
