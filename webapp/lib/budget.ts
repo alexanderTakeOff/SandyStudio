@@ -353,18 +353,21 @@ export async function recordCost(
     ceiling = episode.budget_ceiling ?? Number.POSITIVE_INFINITY;
   }
 
-  // ── Step 2: hard ceiling pre-check (pipeline path only) ────────────────────
-  // Throw BEFORE writing any audit row so a rejected pre-spend leaves no trace.
-  // The atomic RPC in Step 4 is the authoritative race-free guard; this is an
-  // early-exit so the common rejection case behaves exactly as before.
-  if (enforceCeiling && currentSpent + costUsd > ceiling) {
-    throw new BudgetExceededError({
-      episodeId: episodeId ?? '<no-episode>',
-      currentSpent,
-      attemptedCost: costUsd,
-      ceiling,
-    });
-  }
+  // ── Шага «предварительный отказ» здесь БОЛЬШЕ НЕТ (Директор, 30.08) ───────
+  //
+  // Он бросал BudgetExceededError ДО вставки строки — ради того, чтобы
+  // отклонённая пред-трата не оставляла следа. Но `recordCost` не является
+  // гейтом: пред-трату атомарно резервирует `assertBudgetAvailable`, а сюда
+  // приходят ТОЛЬКО уже потраченные деньги (gen-speech, voice-clone, dub-clip,
+  // роуты регенерации зовут его ПОСЛЕ ответа провайдера).
+  //
+  // Значит ранний бросок делал ровно обратное задуманному: сработавший потолок
+  // означал «деньги ушли, записи нет». Сегодня это не стреляло только потому,
+  // что `budget_spent` занижен и потолок не срабатывал вовсе.
+  //
+  // Авторитетный гейт — атомарный RPC в шаге 4, и он уже поступает правильно:
+  // строка аудита к тому моменту написана, отказ выдаётся ПОВЕРХ неё. Тип
+  // исключения для вызывающего тот же; меняется только то, что улика остаётся.
 
   // ── Step 3: idempotent insert into budget_log ──────────────────────────────
   // This is the idempotency gate: the partial unique index on job_id means a

@@ -91,8 +91,12 @@ describe('recordCost — idempotency + ceiling enforcement', () => {
         operation: 'video_generation',
       }),
     ).rejects.toThrow(BudgetExceededError);
-    // budget_log unchanged after the failed call
-    expect(supabase.tables.budget_log).toHaveLength(1);
+    // Строка ОБЯЗАНА появиться, хотя вызов и отклонён потолком (Директор, 30.08).
+    // `recordCost` не гейт: пред-трату резервирует `assertBudgetAvailable`, а сюда
+    // приходят уже потраченные деньги. Прежнее «budget_log unchanged» закрепляло
+    // ровно тот дефект, который назвали вслух: сработавший потолок означал
+    // «деньги ушли, записи нет». Отказ выдаётся ПОВЕРХ улики, а не вместо неё.
+    expect(supabase.tables.budget_log).toHaveLength(2);
   });
 
   it('null episodeId works without ceiling enforcement', async () => {
