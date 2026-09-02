@@ -8,16 +8,15 @@
 //   { provider, model }. Mirrors the established live-config pattern
 //   (lib/api/eref-config.ts getEREFProvider + governance-mode upsert writer).
 //
-// Application: concierge routes call applyConciergeProviderOverride(supabase) at
-// request start; it reads app_config (TTL-cached) and pushes the choice into the
-// llm.ts process-level override that every concierge resolver reads first. So a
-// dropdown flip is picked up by the next Polina request without a restart.
-// The env vars (CONCIERGE_PROVIDER / CONCIERGE_*_MODEL) remain the fallback default.
+// Кто это ЧИТАЕТ: мост `scripts/mind-bridge.ts` при каждом ходе — с 09.08 ум живёт
+// в headless-сессии харнеса, поэтому смена в списке действует со следующего хода без
+// перезапуска. Веб-процесс своего ума не имеет; env-переменные остаются фолбэком для
+// показа «что действует», когда выбор не задан.
 // ──────────────────────────────────────────────────────────────────────────────
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@/lib/supabase/types.gen';
-import { _setConciergeOverride, type ConciergeProvider } from '@/lib/concierge/llm';
+import { type ConciergeProvider } from '@/lib/concierge/llm';
 
 type Client = SupabaseClient<Database>;
 
@@ -77,7 +76,7 @@ export function coerceConciergeProviderChoice(value: unknown): ConciergeProvider
 /**
  * Read the persisted override from app_config. Returns null when unset or invalid
  * (caller then falls back to the env default). Not cached — used by the settings
- * GET route; the hot path uses applyConciergeProviderOverride's TTL cache.
+ * GET route. Мост читает выбор сам, своим кэшем.
  */
 export async function getConciergeProviderOverride(
   supabase: Client,
@@ -109,30 +108,5 @@ export async function setConciergeProviderOverride(
   );
   if (error) {
     throw new Error(`concierge provider update failed: ${error.message}`);
-  }
-  _appliedAt = 0; // bust the TTL cache so the next request re-reads immediately
-}
-
-// TTL cache so the hot concierge path doesn't hit app_config on every request.
-// 30s propagation across processes (like provider-resolver's 60s), instant in-proc
-// after a write (setConciergeProviderOverride resets _appliedAt).
-const APPLY_TTL_MS = 30_000;
-let _appliedAt = 0;
-
-/**
- * Read the persisted override and push it into the llm.ts process-level cache so
- * every concierge resolver (provider/model/client/param helpers + cost stamping)
- * reflects it. Call at the start of each concierge request. Fail-open: on a read
- * error we leave the current cache (env default) untouched.
- */
-export async function applyConciergeProviderOverride(supabase: Client): Promise<void> {
-  const now = Date.now();
-  if (now - _appliedAt < APPLY_TTL_MS) return;
-  _appliedAt = now;
-  try {
-    const choice = await getConciergeProviderOverride(supabase);
-    _setConciergeOverride(choice ? { provider: choice.provider, model: choice.model } : null);
-  } catch {
-    // fail-open — keep the env-derived default
   }
 }

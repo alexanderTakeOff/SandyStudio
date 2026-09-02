@@ -38,20 +38,20 @@ const ANTHROPIC_OPENAI_BASE = 'https://api.anthropic.com/v1/';
 // разводить вторую ради моста значило бы завести вторую правду.
 export type ConciergeProvider = 'openai' | 'gemini' | 'anthropic' | 'claude-code' | 'codex';
 
-// ── Live provider override (Director 2026-07-05) ─────────────────────────────
-// The studio Settings → Providers "Полина" dropdown persists a { provider, model }
-// choice in app_config; concierge routes apply it into this process-level cache at
-// request start (applyConciergeProviderOverride in lib/api/concierge-provider-config).
-// All the sync resolvers below read the cache FIRST, then env — so a dropdown flip
-// takes effect on the next request with no restart. Global by design (studio-wide
-// choice), so the shared per-process cache converging on the latest value is correct.
-let _override: { provider: ConciergeProvider; model?: string } | null = null;
-export function _setConciergeOverride(o: { provider: ConciergeProvider; model?: string } | null): void {
-  _override = o;
-}
-
+// ── Что эти резолверы обслуживают, а что НЕТ (01.09) ─────────────────────────
+//
+// Выбор из выпадающего списка Settings → Providers пишется в app_config, и читает
+// его МОСТ (`scripts/mind-bridge.ts`) — с 09.08 ум Полины живёт в headless-сессии
+// харнеса, а не в этом процессе. Здешние резолверы обслуживают ровно одно: показ
+// «что действует», когда выбор НЕ задан, — и панель честно помечает такой ответ
+// источником `env`. Их фолбэк совпадает с фолбэком моста (`opus`).
+//
+// Здесь СТОЯЛ процессный кэш подмены (`_setConciergeOverride`) и функция его
+// заполнения. Комментарий утверждал, что «concierge routes apply it at request
+// start» — вызывающего не существовало ни одного. Мёртвый механизм с уверенным
+// комментарием опаснее отсутствующего: аудит 30.08 прочитал его как живой путь и
+// записал «настройка не применяется в вебе» отдельным дефектом. Снято 01.09.
 export function conciergeProvider(): ConciergeProvider {
-  if (_override) return _override.provider;
   const p = (process.env.CONCIERGE_PROVIDER ?? '').toLowerCase();
   if (p === 'gemini') return 'gemini';
   if (p === 'codex' || p === 'openai-subscription') return 'codex';
@@ -64,7 +64,6 @@ export function conciergeProvider(): ConciergeProvider {
 
 export function conciergeModel(): string {
   const provider = conciergeProvider();
-  if (_override?.model && _override.provider === provider) return _override.model;
   // Ум в харнесе: модель — АЛИАС CLI (`opus`, `sonnet`), который разворачивает
   // подписка. Полное имя (claude-opus-5) знать не надо и вредно: оно меняется на
   // стороне провайдера, а алиас переживает смену поколения.
