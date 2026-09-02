@@ -148,13 +148,30 @@ export default defineTool(
     const { error: upErr } = await sb.from('episodes').update(patch).eq('id', id);
     if (upErr) throw new Error(`запись эпизода: ${upErr.message}`);
 
+    // ОДНО событие на один факт; рука — в метаданных (02.09).
+    //
+    // Прежде перо писало собственный тип `episode_config_changed`, которого нет в
+    // CHECK-констрейнте: база его отвергала, и в ленте стоял НОЛЬ записей о правке
+    // СЛОВОМ против 186 о правке мышкой. Починка напрашивалась миграцией — завести
+    // ещё одно имя. Но имён и так было два на один факт: «Директор изменил
+    // настройки эпизода» — это одно событие, а рука (чат или мышь) — его признак,
+    // не отдельный род. Пишем тем же типом, что и панель, и различаемся
+    // метаданными: одна лента, сравнимые записи, миграция не нужна.
     const trace = await logEvent(sb as never, {
       episode_id: id,
-      event_type: 'episode_config_changed',
+      event_type: 'episode_settings_changed',
       title: `Конфигурация эпизода: ${changes.join(' · ')}`,
       description: arg('reason') || null,
       actor: 'EXEC-CONC',
-      metadata: { changes, reason: arg('reason') || null },
+      metadata: {
+        kind: 'episode_config_changed',
+        // Чем задано: словом в чате (перо) или мышью в панели. Без этого признака
+        // две руки в общей ленте не отличить, а именно их сравнение и было
+        // вопросом аудита 30.08.
+        hand: 'word',
+        changes,
+        reason: arg('reason') || null,
+      },
     });
 
     console.log(`${row.episode_code}: ${changes.join(' · ')}`);
@@ -175,7 +192,7 @@ export default defineTool(
         'Настройки ПРИМЕНЕНЫ, но решение не аудируемо. Если отказ по CHECK-констрейнту —',
       );
       console.error(
-        'применить миграцию 0059_activity_events_type_catchup_2.sql и повторить вызов.',
+        'проверить CHECK-констрейнт activity_events_type_valid и повторить вызов.',
       );
       process.exitCode = 2;
     }

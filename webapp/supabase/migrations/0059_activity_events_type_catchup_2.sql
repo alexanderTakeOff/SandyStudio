@@ -65,6 +65,10 @@ ALTER TABLE public.activity_events
       'checker_fallback','anchor_intruder_flag','on_model_fail',
       'regen_cap_halt','regen_duplicate_skipped',
       -- 0059: осиротевший якорь плана при аппруве ассета
-      'plan_anchor_orphaned'
+      'plan_anchor_orphaned',
+      -- 0059 (02.09): жнец зависших заданий. Найден СТОРОЖЕМ типов, а не
+      -- глазами — первый же его прогон показал имя, которое база отвергала
+      -- молча, ровно как отвергала `episode_config_changed`.
+      'jobs_reaped'
     )
   );

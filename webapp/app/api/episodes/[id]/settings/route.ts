@@ -237,7 +237,10 @@ export const PATCH = withApiHandler(async (req, ctx) => {
         .join(', ')}`,
       actor: user.email ?? user.id,
       episode_id: episodeId,
-      metadata: { kind: 'episode_settings_changed', patch: auditPatch },
+      // `hand` — чем задано: мышью в панели или словом через перо set-episode.
+      // Обе руки пишут ОДИН тип события; без признака их не сравнить, а
+      // сравнение и было вопросом аудита 30.08.
+      metadata: { kind: 'episode_settings_changed', hand: 'mouse', patch: auditPatch },
     });
   }
 
