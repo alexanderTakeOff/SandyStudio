@@ -23,6 +23,7 @@ import { sb, runEnv } from './_env';
 import { defineTool } from './_tool';
 import { runFfmpeg, probeDurationSeconds, runFfprobe } from '../../lib/providers/ffmpeg-stitch';
 import { recordCost } from '../../lib/budget';
+import { falUpload, falRunJob } from '../../lib/providers/fal-queue';
 
 const LIPSYNC_MODEL = 'fal-ai/sync-lipsync/v3';
 const AMBIENCE_MODEL = 'fal-ai/thinksound';
@@ -30,54 +31,6 @@ const LIPSYNC_COST = 0.15;
 const AMBIENCE_COST = 0.05;
 /** Голос громче фона во столько раз по умолчанию: фон — «не тишина», а не событие. */
 const DEFAULT_AMBIENCE_LEVEL = 0.05;
-
-async function upload(path: string, name: string, contentType: string, key: string): Promise<string> {
-  const init = await fetch('https://rest.alpha.fal.ai/storage/upload/initiate', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', Authorization: `Key ${key}` },
-    body: JSON.stringify({ file_name: name, content_type: contentType }),
-  });
-  const text = await init.text();
-  if (!init.ok) throw new Error(`сторадж ${init.status}: ${text.slice(0, 200)}`);
-  const { upload_url, file_url } = JSON.parse(text) as { upload_url: string; file_url: string };
-  const put = await fetch(upload_url, { method: 'PUT', headers: { 'content-type': contentType }, body: readFileSync(path) });
-  if (!put.ok) throw new Error(`загрузка ${put.status}`);
-  return file_url;
-}
-
-function findMediaUrl(node: unknown, pattern: RegExp): string | null {
-  if (!node || typeof node !== 'object') return null;
-  for (const value of Object.values(node as Record<string, unknown>)) {
-    if (typeof value === 'string' && value.startsWith('https://') && pattern.test(value)) return value;
-    const nested = findMediaUrl(value, pattern);
-    if (nested) return nested;
-  }
-  return null;
-}
-
-async function runJob(model: string, payload: unknown, key: string, pattern: RegExp, out: string): Promise<void> {
-  const submit = await fetch(`https://queue.fal.run/${model}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', Authorization: `Key ${key}` },
-    body: JSON.stringify(payload),
-  });
-  const body = await submit.text();
-  if (!submit.ok) throw new Error(`${model} ${submit.status}: ${body.slice(0, 300)}`);
-  const job = JSON.parse(body) as { request_id: string; status_url: string; response_url: string };
-  // request_id на диск ДО поллинга: фоновую задачу может убить харнесс, а
-  // задание провайдера продолжит считаться — по id результат забирается позже.
-  writeFileSync(`${out}.request.json`, JSON.stringify(job, null, 2));
-  for (let i = 0; i < 90; i += 1) {
-    await new Promise((r) => setTimeout(r, 10000));
-    const st = (await (await fetch(job.status_url, { headers: { Authorization: `Key ${key}` } })).json()) as { status?: string };
-    if (st.status === 'COMPLETED') break;
-    if (st.status === 'FAILED') throw new Error(`${model}: задание упало`);
-  }
-  const result = await (await fetch(job.response_url, { headers: { Authorization: `Key ${key}` } })).text();
-  const url = findMediaUrl(JSON.parse(result), pattern);
-  if (!url) throw new Error(`${model} не отдал результат: ${result.slice(0, 200)}`);
-  writeFileSync(out, new Uint8Array(await (await fetch(url)).arrayBuffer()));
-}
 
 export default defineTool(
   {
@@ -154,9 +107,9 @@ export default defineTool(
         }
 
         const synced = join(work, 'synced.mp4');
-        await runJob(
+        await falRunJob(
           LIPSYNC_MODEL,
-          { video_url: await upload(syncTarget, 'clip.mp4', 'video/mp4', key), audio_url: await upload(voice, 'voice.mp3', 'audio/mpeg', key) },
+          { video_url: await falUpload(syncTarget, 'clip.mp4', 'video/mp4', key), audio_url: await falUpload(voice, 'voice.mp3', 'audio/mpeg', key) },
           key,
           /\.(mp4|webm)/,
           synced,
@@ -221,7 +174,7 @@ export default defineTool(
         const strip = join(work, 'strip.mp4');
         await runFfmpeg(['-v', 'error', '-y', '-i', clip, '-vf', 'crop=iw:ih*0.22:0:0', '-an', strip]);
         const ambienceClip = join(work, 'ambience.mp4');
-        await runJob(AMBIENCE_MODEL, { video_url: await upload(strip, 'strip.mp4', 'video/mp4', key), prompt: arg('ambience-hint') }, key, /\.(mp4|wav|mp3)/, ambienceClip);
+        await falRunJob(AMBIENCE_MODEL, { video_url: await falUpload(strip, 'strip.mp4', 'video/mp4', key), prompt: arg('ambience-hint') }, key, /\.(mp4|wav|mp3)/, ambienceClip);
         ambience = join(work, 'ambience.mp3');
         await runFfmpeg(['-v', 'error', '-y', '-i', ambienceClip, '-vn', '-c:a', 'libmp3lame', '-q:a', '2', ambience]);
         spent += AMBIENCE_COST;
