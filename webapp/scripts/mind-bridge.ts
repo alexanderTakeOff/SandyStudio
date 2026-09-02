@@ -36,6 +36,7 @@ import {
 import {
   coerceConciergeProviderChoice,
 } from '../lib/api/concierge-provider-config';
+import { getStudioConciergeCap, isConciergeBudgetTripped } from '../lib/concierge/cost';
 import {
   buildHarnessInvocation,
   consumeCodexJsonEvent,
@@ -466,6 +467,89 @@ function killTree(pid: number | undefined): void {
 }
 
 /** Один проход опроса: отмены → новые сообщения. */
+// ── Суточный кран Полины: отказ и запрос на увеличение (Директор, 02.09) ─────
+//
+// «при исчерпании — отказ и запрос на увеличение лимита. но помни что мы работаем
+// по подписке.» Обе половины важны и тянут в разные стороны, поэтому здесь:
+//
+// · СЧИТАЕМ подписочную оценку. Реальных долларов ходы Полины стоят $0,00 каждый
+//   день с 09.08 — кран, считающий «настоящие деньги», не сработает никогда.
+// · ОТКАЗЫВАЕМ громко, в самом треде, где Директор и увидит. Молчаливый пропуск
+//   хода — худший класс отказа.
+// · ЗАПРОС на увеличение — событием `decision_requested`, ОДИН раз за окно, а не
+//   на каждый ход: сорок одинаковых просьб — это не просьба, а шум.
+//
+// Проверка стоит ПЕРЕД `claimTurns`: ход не должен считаться взятым в работу,
+// если работать по нему нельзя.
+let capRefusedAt = 0;
+const CAP_REFUSAL_QUIET_MS = 60 * 60 * 1000;
+
+async function studioCapBlock(): Promise<{ capUsd: number; spent: number; windowHours: number } | null> {
+  try {
+    const cap = await getStudioConciergeCap(sb as never);
+    const status = await isConciergeBudgetTripped(sb as never, {
+      capUsd: cap.capUsd,
+      windowHours: cap.windowHours,
+      maxCalls: Number.MAX_SAFE_INTEGER, // предел по числу вызовов здесь не наш
+    });
+    if (!status.tripped) return null;
+    return { capUsd: cap.capUsd, spent: status.spent, windowHours: cap.windowHours };
+  } catch (e) {
+    // Кран — предохранитель расхода, не охрана: сбой чтения не должен заклинить
+    // Полину. Но и молчать нельзя — иначе неработающий кран не отличить от
+    // работающего.
+    log(`кран не прочитан, пропускаю ход: ${e instanceof Error ? e.message : String(e)}`);
+    return null;
+  }
+}
+
+async function refuseByCap(
+  threadId: string,
+  turnIds: string[],
+  block: { capUsd: number; spent: number; windowHours: number },
+): Promise<void> {
+  const text =
+    `🔴 Суточный кран студии исчерпан: наработано ${block.spent.toFixed(2)} из ${block.capUsd} ` +
+    `за ${block.windowHours} ч. Это оценка нагрузки по подписке, а не счёт — реальных денег ` +
+    `ход не стоит, но порог задан Директором и я его не обхожу.\n\n` +
+    `Ход отклонён. Поднять порог: Settings → Providers → Ассистент → «Суточный кран».`;
+  await persistTurn(sb as never, threadId, {
+    role: 'system',
+    event_type: 'message',
+    content: text,
+    metadata: {
+      bridge: true,
+      kind: 'concierge_daily_cap_reached',
+      cap_usd: block.capUsd,
+      spent_usd: Number(block.spent.toFixed(2)),
+      window_hours: block.windowHours,
+    },
+  }).catch(() => {});
+  await claimTurns(turnIds, 'cap-blocked').catch(() => {});
+}
+
+async function requestCapRaise(block: { capUsd: number; spent: number; windowHours: number }): Promise<void> {
+  if (Date.now() - capRefusedAt < CAP_REFUSAL_QUIET_MS) return;
+  capRefusedAt = Date.now();
+  const { error } = await sb.from('activity_events').insert({
+    event_type: 'decision_requested',
+    severity: 'warning',
+    title: `Полина упёрлась в суточный кран — поднять порог?`,
+    description:
+      `Наработано ${block.spent.toFixed(2)} из ${block.capUsd} за ${block.windowHours} ч ` +
+      `(оценка нагрузки по подписке, не счёт). Ходы отклоняются, пока порог не поднят: ` +
+      `Settings → Providers → Ассистент → «Суточный кран».`,
+    actor: 'POLINA-MIND',
+    metadata: {
+      kind: 'concierge_daily_cap_raise_requested',
+      cap_usd: block.capUsd,
+      spent_usd: Number(block.spent.toFixed(2)),
+      window_hours: block.windowHours,
+    },
+  } as never);
+  if (error) log(`запрос на увеличение крана не записан: ${error.message}`);
+}
+
 async function pollOnce(): Promise<void> {
   // 1. Отмены: message-строка с metadata.cancel (нового event_type нет —
   // CHECK базы знает 10 значений), ещё не принятая мостом.
@@ -560,6 +644,17 @@ async function pollOnce(): Promise<void> {
     if (inFlight.has(threadId)) continue; // буферизуется до следующего хода
 
     const ids = items.map((i) => i.id);
+
+    // Кран проверяется НА КАЖДЫЙ тред перед взятием в работу: между двумя
+    // тредами одного цикла порог мог быть исчерпан предыдущим ходом.
+    const block = await studioCapBlock();
+    if (block) {
+      log(`кран исчерпан (${block.spent.toFixed(2)} из ${block.capUsd}) — ход отклонён`);
+      await refuseByCap(threadId, ids, block);
+      await requestCapRaise(block);
+      continue;
+    }
+
     await claimTurns(ids, 'claimed');
     const text = items.map((i) => i.content).join('\n\n');
     void runTurn({

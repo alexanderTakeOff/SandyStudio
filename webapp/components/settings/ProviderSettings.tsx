@@ -123,6 +123,111 @@ interface ConciergeData {
   options: ConciergeOption[];
 }
 
+// ── Суточный кран Полины по студии (Директор, 02.09) ─────────────────────────
+// Ряд стоит РЯДОМ с выбором её модели: Директор приходит сюда управлять Полиной,
+// и второе место для второй её ручки было бы лишней сущностью.
+//
+// Число — оценка НАГРУЗКИ по подписке, а не счёт: реальных долларов ходы Полины
+// стоят $0,00. Подпись говорит это прямо, иначе цифра врёт о своей природе.
+interface CapData {
+  cap_usd: number;
+  window_hours: number;
+  source: 'app_config' | 'env';
+  spent_usd: number;
+  tripped: boolean;
+}
+
+function ConciergeCapRow() {
+  const endpoint = '/api/system/concierge-cap';
+  const { data, mutate, isLoading } = useSWR<{ data: CapData }>(endpoint, fetcher);
+  const [draft, setDraft] = useState<string>('');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const cfg = data?.data;
+  const value = draft !== '' ? draft : cfg ? String(cfg.cap_usd) : '';
+
+  async function save(): Promise<void> {
+    const capUsd = Number(value);
+    if (!Number.isFinite(capUsd) || capUsd <= 0) {
+      setError('Порог — положительное число');
+      return;
+    }
+    setPending(true);
+    setError(null);
+    try {
+      const res = await fetch(endpoint, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ cap_usd: capUsd }),
+      });
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        throw new Error((j as { error?: string }).error ?? 'Не сохранилось (' + res.status + ')');
+      }
+      setDraft('');
+      await mutate();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const share = cfg && cfg.cap_usd > 0 ? Math.min(1, cfg.spent_usd / cfg.cap_usd) : 0;
+
+  return (
+    <div
+      className="grid grid-cols-12 gap-3 items-center px-3 py-2 rounded-lg border border-glass"
+      style={{ background: 'var(--bg-elevated)' }}
+    >
+      <div className="col-span-3 flex items-center gap-1.5">
+        <div className="text-sm font-medium text-text-primary">Суточный кран</div>
+        <PeekHint side="right" autoPeekMs={0}>
+          Порог нагрузки Полины по всей студии за {cfg?.window_hours ?? 24} ч. Мы работаем по
+          подписке: её ходы стоят $0,00 реальных денег, и это ОЦЕНКА нагрузки по прайсу API —
+          мера того, сколько она наработала, а не счёт. При исчерпании ход отклоняется и
+          приходит запрос на увеличение. Действует со следующего хода, без перезапуска.
+        </PeekHint>
+      </div>
+      <div className="col-span-5 flex items-center gap-2">
+        <span className="text-sm text-text-muted">$</span>
+        <input
+          type="number"
+          min={1}
+          step={10}
+          value={value}
+          disabled={isLoading || pending}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={() => {
+            if (draft !== '' && Number(draft) !== cfg?.cap_usd) void save();
+          }}
+          className="w-28 h-9 px-2.5 rounded-lg bg-[var(--panel-glass-strong-bg)] border border-glass text-sm"
+        />
+        <span className="text-[11px] text-text-muted">за {cfg?.window_hours ?? 24} ч</span>
+      </div>
+      <div className="col-span-4 flex items-center justify-end gap-2">
+        {cfg && (
+          <span
+            className="text-[11px] tabular-nums"
+            style={{ color: cfg.tripped ? 'var(--accent-danger)' : 'var(--text-muted)' }}
+          >
+            наработано ${cfg.spent_usd.toFixed(2)} · {Math.round(share * 100)}%
+            {cfg.tripped ? ' · ИСЧЕРПАН' : ''}
+          </span>
+        )}
+        {cfg?.source === 'env' && (
+          <span className="text-[10px] uppercase tracking-wider text-text-muted">умолчание</span>
+        )}
+        {error && (
+          <span className="text-[11px]" style={{ color: 'var(--accent-danger)' }}>
+            {error}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // Generic app_config model-picker row (one component, reused for Полина and the
 // Visual Critic). Both endpoints return the same {active_id, source, options[]}
 // shape and take a {provider, model} PUT — so one row serves both.
@@ -437,6 +542,7 @@ export function ProviderSettings() {
             title="Полина (ассистент)"
             hint="Prod Assistant LLM. Switch takes effect on the fly (next request) — no restart. Env is the fallback default."
           />
+          <ConciergeCapRow />
         </div>
 
         <div className="mt-3 pt-3 border-t border-glass space-y-2">

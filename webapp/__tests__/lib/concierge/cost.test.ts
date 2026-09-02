@@ -6,7 +6,12 @@ import {
   isFreeConciergeProvider,
   conciergeAutoReactEnabled,
   CONCIERGE_AGENT_ID,
+  POLINA_LEDGER_ACTORS,
+  STUDIO_DAILY_CAP_DEFAULT_USD,
+  getStudioConciergeCap,
 } from '@/lib/concierge/cost';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 // Minimal supabase mock that captures budget_log inserts.
 function mockInsertCapture() {
@@ -38,6 +43,9 @@ function mockSelect(
   const builder: Record<string, unknown> = {
     select: () => builder,
     eq: () => builder,
+    // Кран фильтрует по ДВУМ именам Полины (`in`), а не по одному (`eq`) —
+    // мок обязан повторять реальную поверхность, иначе он стережёт то, чего нет.
+    in: () => builder,
     gte: () => builder,
     order: () => builder,
     range: (from: number, to: number) =>
@@ -219,5 +227,69 @@ describe('conciergeAutoReactEnabled — master kill-switch', () => {
     process.env.CONCIERGE_AUTO_REACT_ENABLED = 'true';
     expect(conciergeAutoReactEnabled()).toBe(true);
     delete process.env.CONCIERGE_AUTO_REACT_ENABLED;
+  });
+});
+
+// ── Суточный кран Полины по студии (Директор, 02.09) ─────────────────────────
+//
+// Три вещи, каждая оплачена своим дефектом:
+//
+// 1. Кран считал ОДНО имя (`EXEC-CONC`), а ум с 09.08 пишется `POLINA-MIND` —
+//    то есть считал НОЛЬ, чем бы Полина ни занималась.
+// 2. Порог жил в `.env`, хотя решение Директора обязано жить в настройках студии
+//    (CLAUDE.md §11 п.9); env остаётся фолбэком, а не местом выбора.
+// 3. У крана не было ни одного вызывающего — предохранитель без исполнителя это
+//    украшение, а не предохранитель. Сторож требует, чтобы мост его звал ДО
+//    того, как возьмёт ход в работу.
+describe('суточный кран Полины', () => {
+  function mockConfig(value: unknown, error: unknown = null) {
+    const builder: Record<string, unknown> = {
+      select: () => builder,
+      eq: () => builder,
+      maybeSingle: async () => (error ? { data: null, error } : { data: { value }, error: null }),
+    };
+    return { from: () => builder } as never;
+  }
+
+  it('порог приходит из настроек студии, env — только фолбэк', async () => {
+    const fromConfig = await getStudioConciergeCap(mockConfig({ cap_usd: 275, window_hours: 12 }));
+    expect(fromConfig).toEqual({ capUsd: 275, windowHours: 12, source: 'app_config' });
+
+    const unset = await getStudioConciergeCap(mockConfig(null));
+    expect(unset.source).toBe('env');
+    expect(unset.capUsd).toBe(STUDIO_DAILY_CAP_DEFAULT_USD);
+
+    // Мусор в настройке — это НЕ ноль и не отказ: падаем на фолбэк, иначе
+    // испорченная строка молча снимает кран совсем.
+    const junk = await getStudioConciergeCap(mockConfig({ cap_usd: 'сколько-то' }));
+    expect(junk.source).toBe('env');
+    expect(junk.capUsd).toBe(STUDIO_DAILY_CAP_DEFAULT_USD);
+  });
+
+  it('умолчание рассчитано на подписочную нагрузку, а не на API-доллары', () => {
+    // Замер по леджеру: пик рабочего дня 129,91 (28.08). Порог обязан стоять ВЫШЕ
+    // пика — иначе кран останавливает обычную работу, а не разгон.
+    expect(STUDIO_DAILY_CAP_DEFAULT_USD).toBeGreaterThan(130);
+  });
+
+  it('считает ОБА имени, под которыми Полина тратит', () => {
+    expect(POLINA_LEDGER_ACTORS).toContain(CONCIERGE_AGENT_ID);
+    expect(POLINA_LEDGER_ACTORS).toContain('POLINA-MIND');
+    const src = readFileSync(resolve(process.cwd(), 'lib', 'concierge', 'cost.ts'), 'utf-8');
+    // Фильтр по ОДНОМУ имени — ровно тот дефект, из-за которого кран считал ноль.
+    expect(src).not.toContain("eq('agent_id', CONCIERGE_AGENT_ID)");
+  });
+
+  it('мост ЗОВЁТ кран до того, как возьмёт ход в работу', () => {
+    const src = readFileSync(resolve(process.cwd(), 'scripts', 'mind-bridge.ts'), 'utf-8');
+    const gate = src.indexOf('await studioCapBlock()');
+    const claim = src.indexOf("await claimTurns(ids, 'claimed')");
+    expect(gate, 'мост не проверяет кран').toBeGreaterThan(-1);
+    expect(claim).toBeGreaterThan(-1);
+    expect(gate, 'проверка крана стоит ПОСЛЕ взятия хода в работу').toBeLessThan(claim);
+    // Отказ виден в треде и просьба уходит Директору — молчаливый пропуск хода
+    // худший класс отказа.
+    expect(src).toContain('refuseByCap');
+    expect(src).toContain('requestCapRaise');
   });
 });

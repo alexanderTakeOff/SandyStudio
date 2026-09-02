@@ -25,6 +25,15 @@ type Client = SupabaseClient<Database>;
 
 export const CONCIERGE_AGENT_ID = 'EXEC-CONC';
 
+/**
+ * Все имена, под которыми Полина тратит. Их ДВА, и это не дубликат, а история:
+ * до 09.08 ум жил в веб-процессе и писался `EXEC-CONC`, после переезда в
+ * headless-сессию харнеса пишется `POLINA-MIND`. Сторож суточного расхода
+ * фильтровал по одному только `EXEC-CONC` — то есть с 09.08 считал НОЛЬ, чем бы
+ * Полина ни занималась. Кран, который не может сработать, — украшение.
+ */
+export const POLINA_LEDGER_ACTORS = [CONCIERGE_AGENT_ID, 'POLINA-MIND'] as const;
+
 export interface ConciergeUsage {
   promptTokens: number;
   completionTokens: number;
@@ -141,7 +150,7 @@ export async function isConciergeBudgetTripped(
         const q = client
           .from('budget_log')
           .select('cost_usd, api_provider')
-          .eq('agent_id', CONCIERGE_AGENT_ID);
+          .in('agent_id', POLINA_LEDGER_ACTORS as unknown as string[]);
         return episodeId
           ? q.eq('episode_id', episodeId)
           : q.gte('created_at', sinceIso as string);
@@ -160,13 +169,34 @@ export async function isConciergeBudgetTripped(
   return { tripped: reason !== null, spent, cap: opts.capUsd, calls, maxCalls: opts.maxCalls, reason };
 }
 
+/** Где живёт суточный кран Полины: настройка студии, не env (CLAUDE.md §11 п.9). */
+const STUDIO_CAP_SCOPE = 'budget';
+const STUDIO_CAP_KEY = 'concierge_daily_cap';
+
+/**
+ * Умолчание суточного крана — $150 за 24 часа, и это число ЗАМЕРЕНО, а не выбрано.
+ *
+ * Полина работает ПО ПОДПИСКЕ (Директор, 02.09): реальных долларов её ходы стоят
+ * $0,00 каждый день с 09.08, а в леджер идёт оценка нагрузки по прайсу API с меткой
+ * `subscription-estimate`. Значит кран, считающий «настоящие деньги», не сработает
+ * никогда — он обязан считать ОЦЕНКУ, иначе это снова украшение.
+ *
+ * Замер по леджеру за три недели: рабочий день 10–50, пик 129,91 (28.08) и 123,28
+ * (12.08). Порог поставлен ВЫШЕ пика и НИЖЕ разгона: обычный день не упирается,
+ * зацикленный — упирается к середине.
+ *
+ * Прежнее умолчание $30 годилось для API-долларов и в подписочных единицах
+ * останавливало бы Полину почти каждый рабочий день.
+ */
+export const STUDIO_DAILY_CAP_DEFAULT_USD = 150;
+
 /** Cap config from env, with safe defaults (loop-fixed spend is far below). */
 export function conciergeBudgetCapConfig(): {
   capUsd: number;
   windowHours: number;
   maxCalls: number;
 } {
-  const capUsd = Number(process.env.CONCIERGE_DAILY_CAP_USD) || 30;
+  const capUsd = Number(process.env.CONCIERGE_DAILY_CAP_USD) || STUDIO_DAILY_CAP_DEFAULT_USD;
   const windowHours = Number(process.env.CONCIERGE_CAP_WINDOW_H) || 24;
   const maxCalls = Number(process.env.CONCIERGE_AUTO_REACT_MAX_CALLS) || 40;
   return { capUsd, windowHours, maxCalls };
@@ -202,4 +232,62 @@ export async function resolveConciergeCapUsd(
  */
 export function conciergeAutoReactEnabled(): boolean {
   return (process.env.CONCIERGE_AUTO_REACT_ENABLED ?? 'true').toLowerCase() !== 'false';
+}
+
+// ── Суточный кран Полины по студии (Директор, 02.09) ─────────────────────────
+//
+// «суточный лимит Полины по студии, добавь в настройки студии; при исчерпании —
+// отказ и запрос на увеличение лимита. но помни что мы работаем по подписке.»
+//
+// Место выбора — app_config, правится в Settings и действует со следующего хода.
+// env остаётся ФОЛБЭКОМ на случай пустой настройки и никогда не является местом
+// выбора (CLAUDE.md §11 п.9).
+
+export interface StudioConciergeCap {
+  capUsd: number;
+  windowHours: number;
+  /** Откуда пришло число — чтобы панель не выдавала фолбэк за решение Директора. */
+  source: 'app_config' | 'env';
+}
+
+/** Прочитать суточный кран. Ошибка чтения → фолбэк, а не отказ (кран не охрана). */
+export async function getStudioConciergeCap(client: Client): Promise<StudioConciergeCap> {
+  const env = conciergeBudgetCapConfig();
+  const { data, error } = await client
+    .from('app_config')
+    .select('value')
+    .eq('scope', STUDIO_CAP_SCOPE)
+    .eq('key', STUDIO_CAP_KEY)
+    .maybeSingle();
+  if (error || !data) return { capUsd: env.capUsd, windowHours: env.windowHours, source: 'env' };
+  const raw = (data as { value?: unknown }).value as { cap_usd?: unknown; window_hours?: unknown } | null;
+  const capUsd = Number(raw?.cap_usd);
+  if (!Number.isFinite(capUsd) || capUsd <= 0) {
+    return { capUsd: env.capUsd, windowHours: env.windowHours, source: 'env' };
+  }
+  const windowHours = Number(raw?.window_hours);
+  return {
+    capUsd,
+    windowHours: Number.isFinite(windowHours) && windowHours > 0 ? windowHours : env.windowHours,
+    source: 'app_config',
+  };
+}
+
+/** Записать суточный кран (только Директор — проверяет роут). */
+export async function setStudioConciergeCap(
+  client: Client,
+  capUsd: number,
+  windowHours: number,
+): Promise<void> {
+  const { error } = await client.from('app_config').upsert(
+    {
+      scope: STUDIO_CAP_SCOPE,
+      key: STUDIO_CAP_KEY,
+      value: { cap_usd: capUsd, window_hours: windowHours } as never,
+      source: 'ui_edit',
+      synced_at: new Date().toISOString(),
+    } as never,
+    { onConflict: 'scope,key' },
+  );
+  if (error) throw new Error(`concierge cap update failed: ${error.message}`);
 }
