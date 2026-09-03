@@ -48,6 +48,12 @@ export default defineTool(
         default: '',
       },
       'ambience-hint': { about: 'что должно звучать: источники, а не настроение', default: 'quiet residential courtyard, sparrows, light wind, a car passing far away' },
+      'ambience-crop': {
+        about:
+          'КАКУЮ полосу кадра показать модели атмосферы — вход для неё есть ТЗ (O26): что показал, то и прозвучит. `top` — верх кадра (небо, кроны, крыши), `bottom` — низ (мостовая, вода, ноги прохожих), `full` — весь кадр. Рта в полосе быть не должно: увидев губы, модель сочинит речь',
+        default: 'top',
+        values: ['top', 'bottom', 'full'],
+      },
     },
     env: {
       FAL_KEY: { about: 'ключ провайдера' },
@@ -172,7 +178,19 @@ export default defineTool(
         console.log(`атмосфера взята готовой: ${ambience} · $0`);
       } else if (arg('ambience') === 'yes') {
         const strip = join(work, 'strip.mp4');
-        await runFfmpeg(['-v', 'error', '-y', '-i', clip, '-vf', 'crop=iw:ih*0.22:0:0', '-an', strip]);
+        // Полосу выбирает ПОСТАНОВЩИК, а не константа: показанное и есть ТЗ (O26).
+        // Верх кадра с горизонтом внизу — это небо, и модель озвучивает высоту
+        // (E03 v01: «шум, как будто истребитель пролетает» — вердикт Директора 02.09).
+        const cropByBand: Record<string, string> = {
+          top: 'crop=iw:ih*0.22:0:0',
+          bottom: 'crop=iw:ih*0.22:0:ih*0.78',
+          full: 'crop=iw:ih:0:0',
+        };
+        const band = arg('ambience-crop');
+        const crop = cropByBand[band];
+        if (!crop) throw new Error(`--ambience-crop: не умею «${band}»; умею: ${Object.keys(cropByBand).join(' · ')}`);
+        console.log(`атмосфера сочиняется по полосе кадра: ${band} (${crop})`);
+        await runFfmpeg(['-v', 'error', '-y', '-i', clip, '-vf', crop, '-an', strip]);
         const ambienceClip = join(work, 'ambience.mp4');
         await falRunJob(AMBIENCE_MODEL, { video_url: await falUpload(strip, 'strip.mp4', 'video/mp4', key), prompt: arg('ambience-hint') }, key, /\.(mp4|wav|mp3)/, ambienceClip);
         ambience = join(work, 'ambience.mp3');
