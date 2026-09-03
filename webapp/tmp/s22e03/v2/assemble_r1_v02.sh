@@ -11,10 +11,10 @@ cd "$(dirname "$0")"
 S='scale=-2:1920,crop=1080:1920,setsar=1'
 
 ffmpeg -y -loglevel error \
-  -i dub_sh12.mp4 -i dub_sh13.mp4 -i dub_sh14.mp4 -i dub_sh15.mp4 -i titr.mp4 \
+  -i dub_sh12.mp4 -i dub_sh13.mp4 -i dub_sh14.mp4 -i fix_sh15_trim.mp4 -i titr.mp4 \
   -filter_complex "\
 [0:v]$S[v0];[1:v]$S[v1];[2:v]$S[v2];\
-[3:v]$S,fade=t=out:st=6.7:d=0.5[v3];[4:v]setsar=1[v4];\
+[3:v]$S,fade=t=out:st=6.21:d=0.5[v3];[4:v]setsar=1[v4];\
 [v0][0:a][v1][1:a][v2][2:a][v3][3:a][v4][4:a]concat=n=5:v=1:a=1[v][a]" \
   -map "[v]" -map "[a]" \
   -c:v libx264 -crf 18 -preset medium -pix_fmt yuv420p \
@@ -24,6 +24,6 @@ ffmpeg -y -loglevel error \
 # Кривая читается по точкам in/out: пауза −48→−34 (+14 dB), голос −16→−15 (не тронут).
 ffmpeg -y -loglevel error -i cut_raw.mp4 \
   -af "compand=attacks=0.05:decays=0.3:points=-70/-60|-48/-34|-30/-26|-16/-15|0/-2" \
-  -c:v copy -c:a aac -b:a 192k cut_r1_v02.mp4
+  -c:v copy -c:a aac -b:a 192k cut_r1_v03.mp4
 
-echo "собрано: cut_r1_v02.mp4"
+echo "собрано: cut_r1_v03.mp4"
