@@ -161,7 +161,7 @@ Full mapping (each agent → assigned ECC skills/agents/commands) → `docs/CLAU
 
 - Every session starts in `===1===` regardless of previous state.
 - Only the CEO / Director can activate `===5===`.
-- **Always editable, even in `===1===` (meta / bootstrap surfaces):** `PLAN.md` (the living anchor — so mode + state can always be updated) and **memory files** (`~/.claude/projects/.../memory/*`). Also project config under `.claude/` (settings, hooks, skills, agents) and root config (`CLAUDE.md`, `.env*`, `.gitignore`, `.gitattributes`, `README.md`). This carve-out is enforced by the `mode-validator.cjs` bypass list — keep this doc and that hook in sync if either changes.
+- **Always editable, even in `===1===` (meta / bootstrap surfaces):** `PLAN.md` (the living anchor — so mode + state can always be updated) and **memory files** (`~/.claude/projects/.../memory/*`). Also project config under `.claude/` (settings, hooks, skills, agents) and root config (`CLAUDE.md`, `.env*`, `.gitignore`, `.gitattributes`, `README.md`). И **журнал прогона** (`docs/plans/*run-algorithm*.md`) — это МЕТАЗАПИСЬ о работе, а не содержание фильма: сторож роста требует дописывать его каждый ход, поэтому запрет на него в `===1===` означал бы запрет вести протокол (Директор, 09.09; THEO-INBOX 27). This carve-out is enforced by the `mode-validator.cjs` bypass list — keep this doc and that hook in sync if either changes.
 - If asked to write a PROJECT / FILM file (anything NOT in the always-editable set above) while in `===1===`, respond: *"Mode is ===1===. To apply changes, append ===5=== to your command."*
 
 ### Governance Modes (Approval Authority)

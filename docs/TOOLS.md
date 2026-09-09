@@ -136,7 +136,7 @@ npx tsx scripts/run/dress-video.ts [--id <id>] [--thumb <thumb>] [--privacy <pri
 Кладёт звук на готовый клип: губы под дорожку, атмосфера места по видео, сведение до вещательного уровня.
 
 ```
-npx tsx scripts/run/dub-clip.ts --clip <clip> [--voice <voice>] --out <out> [--lipsync <lipsync>] [--ambience <ambience>] [--ambience-level <ambience-level>] [--ambience-file <ambience-file>] [--ambience-hint <ambience-hint>]
+npx tsx scripts/run/dub-clip.ts --clip <clip> [--voice <voice>] --out <out> [--lipsync <lipsync>] [--ambience <ambience>] [--ambience-level <ambience-level>] [--ambience-file <ambience-file>] [--ambience-hint <ambience-hint>] [--ambience-crop <ambience-crop>]
 ```
 
 | аргумент | обязателен | по умолчанию | допустимо | что это |
@@ -149,6 +149,7 @@ npx tsx scripts/run/dub-clip.ts --clip <clip> [--voice <voice>] --out <out> [--l
 | `--ambience-level` | — | `0.05` | — | громкость фона относительно голоса; 0,05 — «не тишина», 0,15 — двор слышен |
 | `--ambience-file` | — | `` | — | готовая атмосфера (mp3) — переиспользовать вместо генерации. Фон места не меняется от правки реплики, а его пересочинение стоит минуты |
 | `--ambience-hint` | — | `quiet residential courtyard, sparrows, light wind, a car passing far away` | — | что должно звучать: источники, а не настроение |
+| `--ambience-crop` | — | `top` | `top` · `bottom` · `full` | КАКУЮ полосу кадра показать модели атмосферы — вход для неё есть ТЗ (O26): что показал, то и прозвучит. `top` — верх кадра (небо, кроны, крыши), `bottom` — низ (мостовая, вода, ноги прохожих), `full` — весь кадр. Рта в полосе быть не должно: увидев губы, модель сочинит речь |
 
 **env:**
 - `FAL_KEY` — ключ провайдера
